@@ -13,7 +13,8 @@ from app.avatars import AVATAR_SIZE
 from app.main.forms import EditProfileForm, EmptyForm, PostForm, SearchForm, \
     MessageForm, EventForm, PostSearchForm
 from app.models import User, Post, Message, Notification, Event, Rsvp, \
-    PastEventError, going_counts, RSVP_GOING, RSVP_NOT_GOING
+    PastEventError, going_counts, bookmarked_post_ids, RSVP_GOING, \
+    RSVP_NOT_GOING
 from app.post_search import SearchError, parse_search_args, search_query
 from app.translate import translate
 from app.main import bp
@@ -58,7 +59,9 @@ def index():
         if posts.has_prev else None
     return render_template('index.html', title=_('Home'), form=form,
                            posts=posts.items, next_url=next_url,
-                           prev_url=prev_url)
+                           prev_url=prev_url,
+                           bookmarked_ids=bookmarked_ids_of(posts.items),
+                           bookmark_form=EmptyForm())
 
 
 @bp.route('/explore')
@@ -75,7 +78,9 @@ def explore():
         if posts.has_prev else None
     return render_template('index.html', title=_('Explore'),
                            posts=posts.items, next_url=next_url,
-                           prev_url=prev_url)
+                           prev_url=prev_url,
+                           bookmarked_ids=bookmarked_ids_of(posts.items),
+                           bookmark_form=EmptyForm())
 
 
 @bp.route('/user/<username>')
@@ -93,7 +98,9 @@ def user(username):
                        page=posts.prev_num) if posts.has_prev else None
     form = EmptyForm()
     return render_template('user.html', user=user, posts=posts.items,
-                           next_url=next_url, prev_url=prev_url, form=form)
+                           next_url=next_url, prev_url=prev_url, form=form,
+                           bookmarked_ids=bookmarked_ids_of(posts.items),
+                           bookmark_form=EmptyForm())
 
 
 @bp.route('/user/<username>/popup')
@@ -208,6 +215,53 @@ def unfollow(username):
         return redirect(url_for('main.index'))
 
 
+def bookmarked_ids_of(posts):
+    return bookmarked_post_ids(current_user, [post.id for post in posts])
+
+
+@bp.route('/saved')
+@login_required
+def saved():
+    page = request.args.get('page', 1, type=int)
+    posts = db.paginate(current_user.bookmarked_posts_select(), page=page,
+                        per_page=current_app.config['POSTS_PER_PAGE'],
+                        error_out=False)
+    if posts.pages and page > posts.pages:
+        return redirect(url_for('main.saved', page=posts.pages))
+    next_url = url_for('main.saved', page=posts.next_num) \
+        if posts.has_next else None
+    prev_url = url_for('main.saved', page=posts.prev_num) \
+        if posts.has_prev else None
+    return render_template('saved.html', title=_('Saved'),
+                           posts=posts.items, next_url=next_url,
+                           prev_url=prev_url,
+                           bookmarked_ids={post.id for post in posts.items},
+                           bookmark_form=EmptyForm())
+
+
+@bp.route('/posts/<int:id>/bookmark', methods=['POST'])
+@login_required
+def bookmark_post(id):
+    post = db.first_or_404(sa.select(Post).where(Post.id == id))
+    if EmptyForm().validate_on_submit():
+        current_user.bookmark(post)
+    return redirect(bookmark_redirect_url(post))
+
+
+@bp.route('/posts/<int:id>/unbookmark', methods=['POST'])
+@login_required
+def unbookmark_post(id):
+    post = db.first_or_404(sa.select(Post).where(Post.id == id))
+    if EmptyForm().validate_on_submit():
+        current_user.unbookmark(post)
+    return redirect(bookmark_redirect_url(post))
+
+
+def bookmark_redirect_url(post):
+    target = local_next_target() or url_for('main.index')
+    return '{}#post{}'.format(target.split('#', 1)[0], post.id)
+
+
 @bp.route('/translate', methods=['POST'])
 @login_required
 def translate_text():
@@ -240,7 +294,9 @@ def search():
     return render_template('search.html', title=_('Search'), form=form,
                            searched=True, total=posts.total,
                            posts=posts.items, next_url=next_url,
-                           prev_url=prev_url)
+                           prev_url=prev_url,
+                           bookmarked_ids=bookmarked_ids_of(posts.items),
+                           bookmark_form=EmptyForm())
 
 
 def search_url(criteria, page):
@@ -361,14 +417,18 @@ def rsvp_statuses_of(user, event_ids):
     return dict(db.session.execute(query).tuples().all())
 
 
-def rsvp_redirect_url(event):
+def local_next_target():
     target = request.form.get('next', '')
     parts = urlsplit(target)
     if target.startswith('/') and not target.startswith('//') \
             and '\\' not in target and not parts.scheme \
             and not parts.netloc:
         return target
-    return url_for('main.event_detail', id=event.id)
+    return None
+
+
+def rsvp_redirect_url(event):
+    return local_next_target() or url_for('main.event_detail', id=event.id)
 
 
 @bp.route('/events/<int:id>/delete', methods=['POST'])

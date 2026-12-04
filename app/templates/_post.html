@@ -25,6 +25,18 @@
                                 '{{ g.locale }}');">{{ _('Translate') }}</a>
                 </span>
                 {% endif %}
+                {%- if bookmark_form is defined %}
+                {% set saved = post.id in bookmarked_ids %}
+                <form action="{{ url_for('main.unbookmark_post' if saved else 'main.bookmark_post', id=post.id) }}" method="post" class="mt-2">
+                    {{ bookmark_form.hidden_tag() }}
+                    <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+                    <button type="submit"
+                            class="btn btn-sm {{ 'btn-primary' if saved else 'btn-outline-primary' }}"
+                            aria-pressed="{{ 'true' if saved else 'false' }}"
+                            aria-describedby="post{{ post.id }}"
+                            data-testid="bookmark-{{ post.id }}">{{ _('Saved') if saved else _('Save') }}</button>
+                </form>
+                {%- endif %}
             </td>
         </tr>
     </table>
