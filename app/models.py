@@ -85,6 +85,19 @@ class PaginatedAPIMixin(object):
         return data
 
 
+RSVP_GOING = 'going'
+RSVP_NOT_GOING = 'not_going'
+RSVP_STATUSES = (RSVP_GOING, RSVP_NOT_GOING)
+
+
+class PastEventError(Exception):
+    """An RSVP was changed or withdrawn after its event had started."""
+
+
+def naive_utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 followers = sa.Table(
     'followers',
     db.metadata,
@@ -230,6 +243,15 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
             self.posts.select().subquery())
         return db.session.scalar(query)
 
+    def upcoming_going_select(self):
+        return (
+            sa.select(Event)
+            .join(Rsvp, Rsvp.event_id == Event.id)
+            .where(Rsvp.user_id == self.id, Rsvp.status == RSVP_GOING,
+                   Event.starts_at > naive_utcnow())
+            .order_by(Event.starts_at, Event.id)
+        )
+
     def to_dict(self, include_email=False):
         data = {
             'id': self.id,
@@ -368,6 +390,98 @@ class Event(db.Model):
                                                index=True)
 
     author: so.Mapped[User] = so.relationship(back_populates='events')
+    rsvps: so.Mapped[list['Rsvp']] = so.relationship(
+        back_populates='event', cascade='all, delete-orphan')
 
     def __repr__(self):
         return '<Event {}>'.format(self.title)
+
+    def is_upcoming(self):
+        return self.starts_at > naive_utcnow()
+
+    def going_count(self):
+        query = sa.select(sa.func.count()).select_from(Rsvp).where(
+            Rsvp.event_id == self.id, Rsvp.status == RSVP_GOING)
+        return db.session.scalar(query)
+
+    def rsvp_of(self, user):
+        return db.session.scalar(sa.select(Rsvp).where(
+            Rsvp.event_id == self.id, Rsvp.user_id == user.id))
+
+    def attendees_select(self):
+        return (
+            sa.select(User)
+            .join(Rsvp, Rsvp.user_id == User.id)
+            .where(Rsvp.event_id == self.id, Rsvp.status == RSVP_GOING)
+            .order_by(User.username)
+        )
+
+    def set_rsvp(self, user, status):
+        """Create or change the user's RSVP and commit it.
+
+        Two first-time RSVPs by the same user can race past rsvp_of(); the
+        loser hits the unique constraint, so it rolls back and updates the
+        row the winner created.
+        """
+        if status not in RSVP_STATUSES:
+            raise ValueError(f'invalid RSVP status: {status!r}')
+        if not self.is_upcoming():
+            raise PastEventError(f'{self!r} has already started')
+        rsvp = self.rsvp_of(user)
+        if rsvp is None:
+            rsvp = Rsvp(event=self, user=user, status=status)
+            db.session.add(rsvp)
+            try:
+                db.session.commit()
+                return rsvp
+            except sa.exc.IntegrityError:
+                db.session.rollback()
+                rsvp = self.rsvp_of(user)
+                if rsvp is None:
+                    raise
+        rsvp.status = status
+        db.session.commit()
+        return rsvp
+
+    def clear_rsvp(self, user):
+        """Withdraw the user's RSVP and commit; False if they had none."""
+        if not self.is_upcoming():
+            raise PastEventError(f'{self!r} has already started')
+        result = db.session.execute(sa.delete(Rsvp).where(
+            Rsvp.event_id == self.id, Rsvp.user_id == user.id))
+        db.session.commit()
+        return result.rowcount > 0
+
+
+class Rsvp(db.Model):
+    __tablename__ = 'rsvp'
+    __table_args__ = (
+        sa.UniqueConstraint('event_id', 'user_id', name='uq_rsvp_event_user'),
+    )
+
+    id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    event_id: so.Mapped[int] = so.mapped_column(
+        sa.ForeignKey(Event.id, ondelete='CASCADE'), index=True)
+    user_id: so.Mapped[int] = so.mapped_column(sa.ForeignKey(User.id),
+                                               index=True)
+    status: so.Mapped[str] = so.mapped_column(sa.String(10))
+
+    event: so.Mapped[Event] = so.relationship(back_populates='rsvps')
+    user: so.Mapped[User] = so.relationship()
+
+    def __repr__(self):
+        return '<Rsvp {} {} {}>'.format(self.event_id, self.user_id,
+                                        self.status)
+
+
+def going_counts(event_ids):
+    event_ids = list(event_ids)
+    if not event_ids:
+        return {}
+    query = (
+        sa.select(Rsvp.event_id, sa.func.count())
+        .where(Rsvp.event_id.in_(event_ids), Rsvp.status == RSVP_GOING)
+        .group_by(Rsvp.event_id)
+    )
+    counts = dict(db.session.execute(query).tuples().all())
+    return {event_id: counts.get(event_id, 0) for event_id in event_ids}
