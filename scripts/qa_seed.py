@@ -59,6 +59,11 @@ from datetime import datetime, timedelta, timezone
 
 UNUSABLE_HASH = '!'
 QA_EMAIL = re.compile(r'qa\+[^@\s]+@[^@\s]+', re.IGNORECASE)
+SAVED_PAGES_COUNT = 26
+
+
+def saved_page_body(number):
+    return f'bmpages entry {number:02d}'
 
 
 def slug(text, limit):
@@ -91,11 +96,16 @@ def main(args):
     import sqlalchemy as sa
     from flask_migrate import upgrade
     from app import create_app, db
-    from app.models import Event, Post, User
+    from sqlalchemy.exc import IntegrityError
+    from app.models import Event, Message, Post, User
     try:
         from app.models import Rsvp
     except ImportError:
         Rsvp = None
+    try:
+        from app.models import Bookmark
+    except ImportError:
+        Bookmark = None
 
     run = slug(run_id, 30)
     nonce = secrets.token_hex(3)
@@ -130,6 +140,44 @@ def main(args):
         db.session.add(post)
         return post
 
+    def ensure_saved_pages(login_user):
+        """Make, once per QA user, the 26 posts the Saved paging stage reads.
+
+        They are all saved by the QA user, and their bookmarks are dated in
+        2001 in the reverse order of the posts, so every other bookmark of the
+        QA user is newer and the oldest saved post is the newest post. A
+        concurrent call finds the author already there, or loses the race on
+        the unique username and leaves the work to the winner, which writes the
+        author, the posts and the bookmarks in one transaction.
+        """
+        name = f'qa-bmpages-{login_user.id}'
+        if db.session.scalar(sa.select(User.id).where(User.username == name)):
+            return
+        author = User(username=name,
+                      email=f'qa+bmpages-{login_user.id}@{domain}',
+                      password_hash=UNUSABLE_HASH,
+                      about_me=f'{tag} saved pages')
+        db.session.add(author)
+        try:
+            db.session.flush()
+        except IntegrityError:
+            db.session.rollback()
+            return
+        pages = []
+        for number in range(1, SAVED_PAGES_COUNT + 1):
+            when = datetime(2024, 6, 1) + timedelta(minutes=number)
+            post = Post(body=saved_page_body(number), author=author,
+                        timestamp=when)
+            db.session.add(post)
+            pages.append(post)
+        db.session.flush()
+        for number, post in enumerate(pages, start=1):
+            db.session.add(Bookmark(
+                user_id=login_user.id, post_id=post.id,
+                timestamp=datetime(2001, 1, 1)
+                + timedelta(minutes=SAVED_PAGES_COUNT + 1 - number)))
+        db.session.commit()
+
     answers = []
 
     def answer(event, user, status):
@@ -150,6 +198,9 @@ def main(args):
                 email=login_email, password_hash=UNUSABLE_HASH)
             db.session.add(login_user)
         login_user.about_me = login_email
+        db.session.commit()
+        if Bookmark is not None:
+            ensure_saved_pages(login_user)
 
         # The app compares event times with naive UTC now. Events go one step
         # apart, ending a step before the soonest upcoming event there is (or
@@ -243,6 +294,65 @@ def main(args):
             new_dated_post(attendee, body,
                            datetime(2024, 4, 1) + timedelta(minutes=number))
 
+        bookmarks = {}
+        if Bookmark is not None:
+            # Each post has its own author where a page must show exactly one
+            # Save button (a profile, a search), and its own unique word. The
+            # viewed post is dated a day ahead: Home shows it first because
+            # the QA user follows its author, and so does Explore.
+            ahead = now + timedelta(days=1)
+            view_author = new_user('bmview')
+            save_author = new_user('bmsave')
+            unsave_author = new_user('bmunsave')
+            list_author = new_user('bmlist')
+            remove_author = new_user('bmremove')
+            other_member = new_user('bmother')
+            view_word = f'bmview{nonce}'
+            save_word = f'bmsave{nonce}'
+            view_post = new_dated_post(
+                view_author, f'{tag} {nonce} {view_word}', ahead)
+            save_post = new_post(save_author, save_word)
+            unsave_post = new_post(unsave_author, f'bmunsave{nonce}')
+            listed_post = new_post(list_author, f'bmlisted{nonce}')
+            plain_post = new_post(list_author, f'bmplain{nonce}')
+            other_only_post = new_post(list_author, f'bmotheronly{nonce}')
+            remove_post = new_post(remove_author, f'bmremove{nonce}')
+            message = Message(author=organizer, recipient=login_user,
+                              body=f'{tag} {nonce} bmmessage{nonce}')
+            db.session.add(message)
+            db.session.flush()
+            for post in (unsave_post, listed_post, remove_post):
+                db.session.add(
+                    Bookmark(user_id=login_user.id, post_id=post.id))
+            for post in (listed_post, other_only_post):
+                db.session.add(
+                    Bookmark(user_id=other_member.id, post_id=post.id))
+            login_user.follow(view_author)
+            bookmarks = {
+                'bm_view_username': view_author.username,
+                'bm_view_post_id': view_post.id,
+                'bm_view_word': view_word,
+                'bm_save_username': save_author.username,
+                'bm_save_post_id': save_post.id,
+                'bm_save_word': save_word,
+                'bm_save_body': save_post.body,
+                'bm_unsave_username': unsave_author.username,
+                'bm_unsave_post_id': unsave_post.id,
+                'bm_unsave_body': unsave_post.body,
+                'bm_listed_body': listed_post.body,
+                'bm_plain_body': plain_post.body,
+                'bm_remove_username': remove_author.username,
+                'bm_remove_post_id': remove_post.id,
+                'bm_remove_body': remove_post.body,
+                'bm_other_id': other_member.id,
+                'bm_other_username': other_member.username,
+                'bm_other_only_body': other_only_post.body,
+                'bm_message_id': message.id,
+                'bm_message_body': message.body,
+                'bm_page_newest_body': saved_page_body(1),
+                'bm_page_oldest_body': saved_page_body(SAVED_PAGES_COUNT),
+            }
+
         db.session.flush()
         login_user.follow(attendee)
         db.session.commit()
@@ -295,6 +405,7 @@ def main(args):
             'page_newest_body': paged_bodies[-1],
             'page_oldest_body': paged_bodies[0],
         }
+        out.update(bookmarks)
         sys.stdout.write(json.dumps(out) + '\n')
 
 

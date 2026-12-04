@@ -1,0 +1,1064 @@
+{
+  "_about": "Bookmarks (saved posts) (MM-27). One scenario per stage of the journey, all signed in as the QA user and each from its own posts that QA_SEED_CMD made: see Save under an unsaved post on Home, Explore, a profile and search results (MM-31, AC-1.1); save a post and see Saved after a reload and on another list (AC-1.2); click Saved and see Save again (AC-1.3); open Saved from the navigation and see only the saved posts (AC-2.1); remove a post from the Saved page (AC-4); page through 26 saved posts, the most recently saved first (AC-2.2, AC-2.3); see only my own saved posts and no page for another member's (AC-5.1, AC-5.2); a member who has saved nothing sees 'You have not saved any posts yet.' on the Saved page (AC-3); and the Messages page has no Save button (AC-7). The AC-3 scenario runs as a second signed-in user, \"session\": \"newcomer\", whom QA mints through QA_LOGIN_CMD with its own email and whom QA_SEED_CMD never touches, so that user has no bookmarks. Cards: MM-29 built the stored bookmarks, MM-30 the token API, MM-31 the web pages. The app is server-rendered and its bookmark routes are POST forms with a CSRF token, so a suite can only drive them by clicking the buttons; each result is read back by a fresh page load, and the bookmark form's redirect back to the post (the #post<id> fragment) is checked with url_contains. Every scenario that clicks has an api step after the click: a GET as the session user pinned to the status the server must answer (200 for a page it serves, 404 for the pages that do not exist), since the stored result has no JSON read a session can use. The scenarios that only look at a page (Home, Explore, a profile, search results) reach it by navigation; the others reach the Saved or Messages page by clicking its link in the navigation.",
+  "_note": "QA_SEED_CMD must print these keys (read as {{secret:QA_SEED_<KEY>}}). Every post body is unique on a page and none is a substring of another (the locators match text by substring). bm_view_username, bm_view_post_id, bm_view_word: a member the QA user follows, with one post that holds the word bm_view_word and is dated a day ahead, so it is first on Home and Explore; the QA user has not saved it. bm_save_username, bm_save_post_id, bm_save_word, bm_save_body: a member with one post the QA user has not saved. bm_unsave_username, bm_unsave_post_id, bm_unsave_body: a member with one post the QA user has saved. bm_listed_body, bm_plain_body: bodies of two posts of one member; the QA user and bm_other_username have saved the first, nobody the second. bm_remove_username, bm_remove_post_id, bm_remove_body: a member with one post the QA user has saved. bm_other_id, bm_other_username: another member, who saved bm_listed_body and bm_other_only_body (a third post of the same member as bm_listed_body, saved by no one else). bm_message_id, bm_message_body: a private message sent to the QA user. bm_page_newest_body, bm_page_oldest_body: two of 26 posts the QA user saved, 'bmpages entry 01' saved last and 'bmpages entry 26' saved first (the post dated last), with bookmarks dated before every other bookmark of the QA user; the QA user has at most 24 other saved posts.",
+  "_untested": {
+    "AC-5.3": "The API answers only a token (@token_auth.login_required). QA gives a run no token: a scenario may not send an Authorization header, and POST /api/tokens needs the user's password, which the QA user does not have. A session cookie gets 401 there, not the 403 the criterion asks for.",
+    "AC-6": "The bookmark API is token-only (see AC-5.3), and a QA run has no way to hold or send a token.",
+    "AC-6.1": "Token-only API: a QA run has no token (see AC-5.3). The saved order is checked through the Saved page in the paging scenario (AC-2.2).",
+    "AC-6.2": "Token-only API: a QA run has no token (see AC-5.3); the save is also a POST an api step cannot send, since the web route needs a form CSRF token.",
+    "AC-6.3": "Token-only API: a QA run has no token (see AC-5.3). Removal through the web is covered by AC-1.3 and AC-4.",
+    "AC-6.4": "Token-only API: a QA run has no token (see AC-5.3). The web side of the same privacy rule is covered by AC-5.1 and AC-5.2.",
+    "AC-6.5": "One bookmark per post is a database constraint that no click can break, and a QA run cannot restart the app. That a saved post is still there is read back by a fresh page load in the Save scenario (AC-1.2)."
+  },
+  "schema_version": "1.1.0",
+  "run_id": "mm-27-bookmarks",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "_note": "parallelism 1: the scenarios share one run and one QA database, and the QA user's Saved list is shared state.",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "mm-27-bookmarks",
+    "email": "qa+mm-27-bookmarks@gomu.ai",
+    "tag": "QA RUN mm-27-bookmarks"
+  },
+  "scenarios": [
+    {
+      "name": "A member sees a Save button under a post they have not saved on Home, Explore, a profile and search results",
+      "tags": [
+        "MM-31",
+        "AC-1",
+        "AC-1.1"
+      ],
+      "session": true,
+      "_note": "The QA user follows the author of the viewed post, which is dated a day ahead, so it is first on Home and Explore. The author has that one post only, so on their profile and in a search for its word there is exactly one Save button and the button's own label can be read.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Home shows the toggle under the unsaved post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "bookmark-{{secret:QA_SEED_BM_VIEW_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Explore",
+          "url": "/explore"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Explore shows the toggle under the same post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "bookmark-{{secret:QA_SEED_BM_VIEW_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the profile of the post's author",
+          "url": "/user/{{secret:QA_SEED_BM_VIEW_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile shows Save under the unsaved post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "search for the word only that post holds",
+          "url": "/search?q={{secret:QA_SEED_BM_VIEW_WORD}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search ran for the word",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/search?q={{secret:QA_SEED_BM_VIEW_WORD}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search result shows Save under the unsaved post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "nothing on the search result reads Saved",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member saves a post and it shows Saved after a reload and on another list",
+      "tags": [
+        "MM-31",
+        "MM-29",
+        "AC-1",
+        "AC-1.2"
+      ],
+      "session": true,
+      "_note": "The post is the only one of its author, so Save and Saved are unique on the profile and in the search. The result is read back by fresh page loads: the profile again, the search, and the Saved page, which lists the stored bookmark. This scenario leaves one saved post behind for the QA user.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the profile of the post's author",
+          "url": "/user/{{secret:QA_SEED_BM_SAVE_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post shows Save before it is saved",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the toggle under the post",
+          "target": {
+            "by": "testid",
+            "name": "bookmark-{{secret:QA_SEED_BM_SAVE_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the form sent the member back to the same post",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_BM_SAVE_USERNAME}}#post{{secret:QA_SEED_BM_SAVE_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post now shows Saved",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Saved page after the save",
+          "method": "GET",
+          "api_path": "/saved",
+          "status": 200,
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads in the other steps."
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "reload the profile",
+          "url": "/user/{{secret:QA_SEED_BM_SAVE_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post still shows Saved after the reload",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open another list that shows the post, a search for its word",
+          "url": "/search?q={{secret:QA_SEED_BM_SAVE_WORD}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post shows Saved in the search result too",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Saved page",
+          "url": "/saved"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the stored bookmark lists the post on the Saved page",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_SAVE_BODY}}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member clicks Saved on a post they saved and it goes back to Save",
+      "tags": [
+        "MM-31",
+        "MM-29",
+        "AC-1",
+        "AC-1.3"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD has the QA user save the post first. The result is read back by a fresh profile load and by the Saved page, which no longer lists the post.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the profile of the post's author",
+          "url": "/user/{{secret:QA_SEED_BM_UNSAVE_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post shows Saved before",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Saved under the post",
+          "target": {
+            "by": "testid",
+            "name": "bookmark-{{secret:QA_SEED_BM_UNSAVE_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the form sent the member back to the same post",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_BM_UNSAVE_USERNAME}}#post{{secret:QA_SEED_BM_UNSAVE_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post shows Save again",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the profile after the removal",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_BM_UNSAVE_USERNAME}}",
+          "status": 200,
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads in the other steps."
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "reload the profile",
+          "url": "/user/{{secret:QA_SEED_BM_UNSAVE_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post still shows Save after the reload",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Saved page",
+          "url": "/saved"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Saved page is open",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post is no longer on the Saved page",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_UNSAVE_BODY}}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member opens Saved from the navigation and sees the posts they saved but not the others",
+      "tags": [
+        "MM-31",
+        "AC-2",
+        "AC-2.1"
+      ],
+      "session": true,
+      "_note": "The saved post and the plain post have the same author; only the first is saved by the QA user.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the navigation has a Saved link",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the Saved link",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Saved",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link opened the Saved page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/saved"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Saved page to the session",
+          "method": "GET",
+          "api_path": "/saved",
+          "status": 200,
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads in the other steps."
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page is titled Saved",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the saved post is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_LISTED_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a post of the same author that was not saved is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_PLAIN_BODY}}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member who has saved nothing opens Saved and is told so",
+      "tags": [
+        "MM-31",
+        "AC-3"
+      ],
+      "session": "newcomer",
+      "_note": "Runs as the newcomer, a user QA mints with its own email for this role name. QA_SEED_CMD saves posts only for the default QA user, so the newcomer's Saved list is empty. The empty state is its own element (data-testid saved-empty) holding the message, and no post is listed under it.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the Saved link",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Saved",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link opened the Saved page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/saved"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Saved page to the session",
+          "method": "GET",
+          "api_path": "/saved",
+          "status": 200,
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads in the other steps."
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Saved page is open",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the empty state is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "saved-empty"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the empty state tells the member they have saved nothing",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "You have not saved any posts yet.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no post on the page reads Saved",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no post on the page reads Save",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member removes a post from the Saved page and it is taken off the list",
+      "tags": [
+        "MM-31",
+        "MM-29",
+        "AC-4"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD has the QA user save the post first. The result is read back by a fresh Saved page and by the author's profile, where the post reads Save again.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Saved page",
+          "url": "/saved"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the saved post is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_REMOVE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Saved under the post on the Saved page",
+          "target": {
+            "by": "testid",
+            "name": "bookmark-{{secret:QA_SEED_BM_REMOVE_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the form sent the member back to the Saved page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/saved#post{{secret:QA_SEED_BM_REMOVE_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post is taken off the list",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_REMOVE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Saved page after the removal",
+          "method": "GET",
+          "api_path": "/saved",
+          "status": 200,
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads in the other steps."
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "reload the Saved page",
+          "url": "/saved"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Saved page is open",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post is still off the list after the reload",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_REMOVE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the profile of the post's author",
+          "url": "/user/{{secret:QA_SEED_BM_REMOVE_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post reads Save again, so the bookmark is gone",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member pages through more than 25 saved posts with Older posts, the most recently saved first",
+      "tags": [
+        "MM-31",
+        "MM-29",
+        "AC-2",
+        "AC-2.2",
+        "AC-2.3"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD makes, once, 26 posts the QA user saved. Their bookmarks are dated in the reverse order of the posts and before every other bookmark of the QA user, so entry 01 was saved last and entry 26 first, even though entry 26 is the newest post. Sorted by saved time the first 25 are on page 1 and entry 26 is alone on page 2; sorted by post time it would be the other way round. This holds while the QA user has at most 24 other saved posts, three per seed call.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Saved page",
+          "url": "/saved"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the most recently saved post is on page 1",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_PAGE_NEWEST_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the earliest saved post is not on page 1, which holds 25",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_PAGE_OLDEST_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "follow Older posts",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Older posts",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link led to page 2",
+          "expected": {
+            "kind": "url_contains",
+            "url": "page=2"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves page 2 of the Saved page to the session",
+          "method": "GET",
+          "api_path": "/saved?page=2",
+          "status": 200,
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads in the other steps."
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the earliest saved post is on page 2",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_PAGE_OLDEST_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the most recently saved post is not on page 2",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_PAGE_NEWEST_BODY}}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member sees only their own saved posts and there is no page for another member's saved list",
+      "tags": [
+        "MM-31",
+        "AC-5",
+        "AC-5.1",
+        "AC-5.2"
+      ],
+      "session": true,
+      "_note": "The QA user and another member both saved the listed post, and the other member also saved a post only they hold. The Saved page, reached from the navigation and again asked for the other member through a query parameter, shows the QA user's list. The two api steps are GETs pinned to 404: the app has no route that shows another member's saved list.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the Saved link",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Saved",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link opened the Saved page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/saved"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post both members saved is listed, as the QA user's own",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_LISTED_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post only the other member saved is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_OTHER_ONLY_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Saved page asking for the other member",
+          "url": "/saved?user={{secret:QA_SEED_BM_OTHER_ID}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Saved page is open",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post only the other member saved is still not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_OTHER_ONLY_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server has no saved page under the other member's profile",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_BM_OTHER_USERNAME}}/saved",
+          "status": 404
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server has no bookmarks page under the other member's profile",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_BM_OTHER_USERNAME}}/bookmarks",
+          "status": 404
+        }
+      ]
+    },
+    {
+      "name": "A member opens Messages and the page shows no Save button",
+      "tags": [
+        "MM-31",
+        "AC-7"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD sends the QA user a private message, so the page has a row that comes from the shared post template. The toggle's test id is keyed to that row's id.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the Messages link",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Messages"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link opened the Messages page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/messages"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Messages page to the session",
+          "method": "GET",
+          "api_path": "/messages",
+          "status": 200,
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads in the other steps."
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the message is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_MESSAGE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no message has a Save button",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Save",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no message has a Saved button",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Saved",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the message has no Save toggle",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "bookmark-{{secret:QA_SEED_BM_MESSAGE_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Newer messages link is where it was",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "Newer messages",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Older messages link is where it was",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "Older messages",
+              "exact": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
