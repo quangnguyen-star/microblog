@@ -1,0 +1,803 @@
+{
+  "_about": "Event RSVPs (MM-10). One scenario per stage of the journey, each starting from its own event that QA_SEED_CMD made: choose Going (and the count goes up), change the answer to Not going, remove the answer, open another member's event page (event, count, attendees linked to profiles), open the event page as its author, and open My RSVPs from the navigation. The app is server-rendered and its RSVP state has no JSON read for a signed-in session, so each result is read back by a fresh page load (the Events page, then the event's own page) instead of an api step. Not covered, on purpose: (1) the JSON API (AC-6): it is token auth only, QA's session user has no password to ask POST /api/tokens for a token with, and a session cookie is refused there; (2) the refusal for a past event (AC-3): the website shows no RSVP control on a past event and the POST needs a CSRF token a suite cannot hold, so there is no screen to drive; (3) the My RSVPs empty state (AC-5.3): the session user is the same in every scenario and answers events in the others, and a text_present for the empty-state text would be rejected anyway (no run marker); (4) soonest-first order on My RSVPs (AC-5.2): the suite language has no positional assertion. Cards: MM-13 built the web pages (AC-1 to AC-5), MM-12 the stored data (AC-7) and MM-14 the JSON API (AC-6, not covered). Each api step is a GET pinned to 200 as the session user: it shows the server still serves the page, and the stored result is the fresh page load before it.",
+  "_note": "QA_SEED_CMD must print these keys (read as {{secret:QA_SEED_<KEY>}}), on top of the ones the Community Events suite reads (attendee_username, quiet_username, login_username, event_title, past_event_title). answer_going_event_id: id of an upcoming event by another member that has no RSVP from the $QA_LOGIN_EMAIL user and exactly 0 going. answer_change_event_id and answer_remove_event_id: ids of upcoming events by another member where the $QA_LOGIN_EMAIL user is going, as are attendee_username and quiet_username (3 going each). detail_event_id, detail_event_title, detail_event_location, detail_event_description, detail_event_when (YYYY-MM-DD HH:MM): an upcoming event by another member that the $QA_LOGIN_EMAIL user, attendee_username and quiet_username are going to (3 going). author_event_id, author_event_title: an upcoming event authored by the $QA_LOGIN_EMAIL user that the same three are going to (3 going), starting before detail_event. event_title (the Community Events key) is an upcoming event the $QA_LOGIN_EMAIL user answered Not going to, and past_event_title a past event the user is going to. No event but answer_going_event_id may show exactly 1 going, so the check for '1 going' finds one element. Keep the seeded upcoming events few: the Events page paginates at 25 and every event the scenarios open from the list must be on the first page. Every printed string must be unique on the page and none may be a substring of another (the locators match text by substring).",
+  "schema_version": "1.1.0",
+  "run_id": "mm-10-event-rsvps",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "_note": "parallelism 1: the scenarios share one run and one QA database, and the Events list and the going counts are shared by every user, so they run one after another.",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "mm-10-event-rsvps",
+    "email": "qa+mm-10-event-rsvps@gomu.ai",
+    "tag": "QA RUN mm-10-event-rsvps"
+  },
+  "scenarios": [
+    {
+      "name": "A member chooses Going on an upcoming event and the Events page shows their answer and the new count",
+      "tags": [
+        "MM-13",
+        "AC-1",
+        "AC-1.1",
+        "AC-2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the event the member is about to answer shows a going count",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "going-count-{{secret:QA_SEED_ANSWER_GOING_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member has no answer on it yet, so there is nothing to remove",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_GOING_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "choose Going on the event",
+          "target": {
+            "by": "testid",
+            "name": "rsvp-going-{{secret:QA_SEED_ANSWER_GOING_EVENT_ID}}"
+          }
+        },
+        {
+          "_note": "Remove RSVP renders only when the member has an answer, so it appearing is the finished state of the POST, whether the app redirects back to the Events page or to the event's page.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the answer is recorded: Remove RSVP now shows on the event",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_GOING_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the answer took the member to an events page, not to the login page or an error",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "load the Events page again so the list comes fresh from the server",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the server stored the answer: Remove RSVP is still on the event after a fresh load",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_GOING_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "_note": "QA_SEED_CMD gives every other event 0 or 3 going, so '1 going' can only be this event. The count text is the contract's 'N going' wording.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the going count on the Events page went up to one",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "1 going",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the event's own page to read the stored attendees",
+          "url": "/events/{{secret:QA_SEED_ANSWER_GOING_EVENT_ID}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is listed as going on the event",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_LOGIN_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads above.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the event's page the answer was stored on",
+          "method": "GET",
+          "api_path": "/events/{{secret:QA_SEED_ANSWER_GOING_EVENT_ID}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member changes their answer from Going to Not going and is no longer listed as going",
+      "tags": [
+        "MM-13",
+        "MM-12",
+        "AC-1",
+        "AC-1.2",
+        "AC-1.3",
+        "AC-7"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the answer the member starts from is on the event: Remove RSVP shows",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_CHANGE_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "choose Not going on the event",
+          "target": {
+            "by": "testid",
+            "name": "rsvp-not-going-{{secret:QA_SEED_ANSWER_CHANGE_EVENT_ID}}"
+          }
+        },
+        {
+          "_note": "The flash is the finished state: Remove RSVP shows before and after, so nothing else on the Events page waits for the POST.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the app confirms the new answer",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "You are not going to this event.",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the answer took the member to an events page, not to the login page or an error",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "load the Events page again so the list comes fresh from the server",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member still has an answer on the event, replaced rather than removed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_CHANGE_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the event's own page to read the stored attendees",
+          "url": "/events/{{secret:QA_SEED_ANSWER_CHANGE_EVENT_ID}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the other attendee is still listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_ATTENDEE_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is no longer listed as going",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_LOGIN_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "Last of the checks, so a different count wording fails only this one.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the going count went from three to two",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "2 going",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads above.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the event's page the answer was stored on",
+          "method": "GET",
+          "api_path": "/events/{{secret:QA_SEED_ANSWER_CHANGE_EVENT_ID}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member removes their answer and the event no longer shows them as going",
+      "tags": [
+        "MM-13",
+        "AC-1",
+        "AC-1.4"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "remove the answer the member starts with",
+          "target": {
+            "by": "testid",
+            "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_REMOVE_EVENT_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the answer is cleared: Remove RSVP is gone from the event",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_REMOVE_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "removing the answer took the member to an events page, not to the login page or an error",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "load the Events page again so the list comes fresh from the server",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the event offers Going again",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-going-{{secret:QA_SEED_ANSWER_REMOVE_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the server cleared the answer: Remove RSVP is still gone after a fresh load",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "rsvp-remove-{{secret:QA_SEED_ANSWER_REMOVE_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the event's own page to read the stored attendees",
+          "url": "/events/{{secret:QA_SEED_ANSWER_REMOVE_EVENT_ID}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the other attendee is still listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_ATTENDEE_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is no longer listed as going",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_LOGIN_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "Last of the checks, so a different count wording fails only this one.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the going count went from three to two",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "2 going",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads above.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the event's page the answer was cleared on",
+          "method": "GET",
+          "api_path": "/events/{{secret:QA_SEED_ANSWER_REMOVE_EVENT_ID}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member opens another member's event page and sees the event, the number going and the attendees linked to their profiles",
+      "tags": [
+        "MM-13",
+        "AC-4",
+        "AC-4.1",
+        "AC-4.2",
+        "AC-4.3"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the event's own page signed in",
+          "url": "/events/{{secret:QA_SEED_DETAIL_EVENT_ID}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows the event's title",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_DETAIL_EVENT_TITLE}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows the event's location",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_DETAIL_EVENT_LOCATION}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows the event's description",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_DETAIL_EVENT_DESCRIPTION}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The contract writes the date as YYYY-MM-DD HH:MM UTC; the seed prints the same without ' UTC', and the locator matches by substring.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows the event's date",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_DETAIL_EVENT_WHEN}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page lists an attendee by username",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_ATTENDEE_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page lists another attendee by username",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_QUIET_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "Before the profile link is followed, so the page this reads is still the event's.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows how many are going: two attendees and the member",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "3 going",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the attendee's username",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "{{secret:QA_SEED_ATTENDEE_USERNAME}}",
+            "nth": 0
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the username links to that member's profile",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_ATTENDEE_USERNAME}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile page opens for that member",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "{{secret:QA_SEED_ATTENDEE_USERNAME}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server holds the profile the attendee link points to",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_ATTENDEE_USERNAME}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "The author of an event sees the same event page as other members",
+      "tags": [
+        "MM-13",
+        "AC-4",
+        "AC-4.4"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's own event carries Delete, so the member is its author",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "delete-event-{{secret:QA_SEED_AUTHOR_EVENT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the event's own page as its author",
+          "url": "/events/{{secret:QA_SEED_AUTHOR_EVENT_ID}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author is on the event's own page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/events/{{secret:QA_SEED_AUTHOR_EVENT_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows the event's title",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_AUTHOR_EVENT_TITLE}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page lists an attendee by username",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_ATTENDEE_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page lists another attendee by username",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "{{secret:QA_SEED_QUIET_USERNAME}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "Last, so a different count wording fails only this check.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows how many are going",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "3 going",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads above.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the event's page to its author",
+          "method": "GET",
+          "api_path": "/events/{{secret:QA_SEED_AUTHOR_EVENT_ID}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member opens My RSVPs from the navigation and sees only the upcoming events they are going to",
+      "tags": [
+        "MM-13",
+        "AC-5",
+        "AC-5.1",
+        "AC-5.2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the home page signed in",
+          "url": "/"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the My RSVPs link is in the top navigation when signed in",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "My RSVPs",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the My RSVPs link in the top navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "My RSVPs",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the browser is on the My RSVPs route",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/my_rsvps"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "an upcoming event the member is going to is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_AUTHOR_EVENT_TITLE}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a second upcoming event the member is going to is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_DETAIL_EVENT_TITLE}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "an upcoming event the member answered Not going to is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_EVENT_TITLE}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a past event the member was going to is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_PAST_EVENT_TITLE}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its JSON API takes a token, not the session, so this call only confirms the server serves the page to the session after the write. The stored result itself is read back by the fresh page loads above.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the My RSVPs page to the session",
+          "method": "GET",
+          "api_path": "/my_rsvps",
+          "status": 200
+        }
+      ]
+    }
+  ]
+}

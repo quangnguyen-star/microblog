@@ -13,13 +13,19 @@ and a quiet user who has none. It also makes sure the signed-in QA user from
 QA_LOGIN_EMAIL exists. The QA user is the same one scripts/qa_mint.py signs in,
 and gets the same about_me, so the order the two hooks run in does not matter.
 
-The organizer has an upcoming event and a past one, and the QA user has two
-upcoming events of its own. The Events page lists upcoming events soonest
-first and shows Delete only on the signed-in user's own, so each call places
-its three upcoming events, in the order own, own later, organizer's, ahead of
-every upcoming event already in the database. The QA user's newest first event
-is then the first Delete button on the page, and all three are on the first
+The organizer has upcoming events and a past one, and the QA user has two
+upcoming events of its own for the Delete scenarios. The Events page lists
+upcoming events soonest first and shows Delete only on the signed-in user's
+own, so each call places its upcoming events, the QA user's two first, ahead
+of every upcoming event already in the database. The QA user's soonest event
+is then the first Delete button on the page, and all of them are on the first
 page, even when the seed has already run in this database.
+
+The Event RSVPs suite starts each stage from its own event: the organizer's
+events carry the answers that stage starts from (the QA user's own, and the
+attendee's and the quiet user's), and the QA user has an event of its own
+with two attendees. The answers are written only when the app has an Rsvp
+model, so the seed also runs on an app without that feature.
 """
 import contextlib
 import json
@@ -50,6 +56,10 @@ def main(args):
     from flask_migrate import upgrade
     from app import create_app, db
     from app.models import Event, Post, User
+    try:
+        from app.models import Rsvp
+    except ImportError:
+        Rsvp = None
 
     run = slug(run_id, 30)
     nonce = secrets.token_hex(3)
@@ -79,6 +89,11 @@ def main(args):
         db.session.add(event)
         return event
 
+    answers = []
+
+    def answer(event, user, status):
+        answers.append((event, user, status))
+
     app = create_app()
     with app.app_context():
         # A fresh QA database has no tables yet. Alembic's progress must not
@@ -104,7 +119,11 @@ def main(args):
             sa.select(sa.func.min(Event.starts_at)).where(
                 Event.starts_at > now))
         base = min(soonest or horizon, horizon)
-        step = min(timedelta(hours=1), (base - now) / 4)
+        upcoming_count = 8
+        step = min(timedelta(hours=1), (base - now) / (upcoming_count + 1))
+
+        def nth_soonest(n):
+            return base - step * (upcoming_count - n)
 
         organizer = new_user('organizer')
         attendee = new_user('attendee')
@@ -112,11 +131,35 @@ def main(args):
         organizer_post = new_post(organizer, 'organizer first post')
         new_post(organizer, 'organizer second post')
         attendee_post = new_post(attendee, 'attendee first post')
-        own_event = new_event(login_user, 'own-first', base - step * 3)
-        own_later_event = new_event(login_user, 'own-later', base - step * 2)
-        upcoming_event = new_event(organizer, 'other-upcoming', base - step)
+        own_event = new_event(login_user, 'own-first', nth_soonest(0))
+        own_later_event = new_event(login_user, 'own-later', nth_soonest(1))
+        author_event = new_event(login_user, 'author-view', nth_soonest(2))
+        upcoming_event = new_event(organizer, 'other-upcoming', nth_soonest(3))
+        going_event = new_event(organizer, 'answer-going', nth_soonest(4))
+        change_event = new_event(organizer, 'answer-change', nth_soonest(5))
+        remove_event = new_event(organizer, 'answer-remove', nth_soonest(6))
+        detail_event = new_event(organizer, 'detail-view', nth_soonest(7))
         past_event = new_event(organizer, 'other-past',
                                now - timedelta(days=7))
+
+        # Going counts are kept apart on purpose: no event but the one the QA
+        # user is about to answer shows exactly one going, so a "1 going"
+        # check finds a single element on the Events page. The QA user is
+        # going to the detail event and to its own author event (the two on
+        # My RSVPs, soonest first), has turned the organizer's other upcoming
+        # event down, and is going to the past one, which My RSVPs leaves out.
+        for event in (author_event, detail_event, change_event, remove_event):
+            answer(event, attendee, 'going')
+            answer(event, quiet, 'going')
+        for event in (author_event, detail_event, change_event, remove_event,
+                      past_event):
+            answer(event, login_user, 'going')
+        answer(upcoming_event, login_user, 'not_going')
+        if Rsvp is not None:
+            db.session.flush()
+            db.session.add_all(
+                Rsvp(event_id=event.id, user_id=user.id, status=status)
+                for event, user, status in answers)
         db.session.commit()
 
         out = {
@@ -142,6 +185,17 @@ def main(args):
             'own_event_title': own_event.title,
             'own_later_event_title': own_later_event.title,
             'own_later_event_id': own_later_event.id,
+            'answer_going_event_id': going_event.id,
+            'answer_change_event_id': change_event.id,
+            'answer_remove_event_id': remove_event.id,
+            'detail_event_id': detail_event.id,
+            'detail_event_title': detail_event.title,
+            'detail_event_location': detail_event.location,
+            'detail_event_description': detail_event.description,
+            'detail_event_when': detail_event.starts_at.strftime(
+                '%Y-%m-%d %H:%M'),
+            'author_event_id': author_event.id,
+            'author_event_title': author_event.title,
         }
         sys.stdout.write(json.dumps(out) + '\n')
 
