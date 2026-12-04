@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from flask import render_template, flash, redirect, url_for, request, g, \
     current_app, abort
 from flask_login import current_user, login_required
@@ -8,7 +9,8 @@ from langdetect import detect, LangDetectException
 from app import db
 from app.main.forms import EditProfileForm, EmptyForm, PostForm, SearchForm, \
     MessageForm, EventForm
-from app.models import User, Post, Message, Notification, Event
+from app.models import User, Post, Message, Notification, Event, Rsvp, \
+    PastEventError, going_counts, RSVP_GOING, RSVP_NOT_GOING
 from app.translate import translate
 from app.main import bp
 
@@ -241,6 +243,29 @@ def notifications():
     } for n in notifications]
 
 
+RSVP_REMOVE = 'remove'
+
+
+def rsvp_statuses(user, event_ids):
+    """The user's RSVP status for each of the given events that has one."""
+    if not event_ids:
+        return {}
+    query = sa.select(Rsvp.event_id, Rsvp.status).where(
+        Rsvp.user_id == user.id, Rsvp.event_id.in_(event_ids))
+    return dict(db.session.execute(query).tuples().all())
+
+
+def local_path(target, default):
+    """target if it is a path on this site, otherwise default."""
+    if not target or not target.startswith('/') or '\\' in target \
+            or any(ord(char) < 32 for char in target):
+        return default
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc:
+        return default
+    return target
+
+
 @bp.route('/events', methods=['GET', 'POST'])
 @login_required
 def events():
@@ -265,8 +290,15 @@ def events():
         if upcoming.has_next else None
     prev_url = url_for('main.events', page=upcoming.prev_num) \
         if upcoming.has_prev else None
+    event_ids = [event.id for event in upcoming.items]
     return render_template('events.html', title=_('Events'), form=form,
                            delete_form=EmptyForm(), events=upcoming.items,
+                           going_by_event=going_counts(event_ids),
+                           my_rsvp_status=rsvp_statuses(current_user,
+                                                        event_ids),
+                           rsvp_form=EmptyForm(),
+                           rsvp_next=url_for('main.events',
+                                             page=page if page > 1 else None),
                            next_url=next_url, prev_url=prev_url)
 
 
@@ -282,3 +314,68 @@ def delete_event(id):
         db.session.commit()
         flash(_('Your event has been deleted.'))
     return redirect(url_for('main.events'))
+
+
+@bp.route('/events/<int:id>')
+@login_required
+def event_detail(id):
+    event = db.first_or_404(sa.select(Event).where(Event.id == id))
+    page = request.args.get('page', 1, type=int)
+    attendees = db.paginate(event.attendees_select(), page=page,
+                            per_page=current_app.config['POSTS_PER_PAGE'],
+                            error_out=False)
+    next_url = url_for('main.event_detail', id=event.id,
+                       page=attendees.next_num) if attendees.has_next else None
+    prev_url = url_for('main.event_detail', id=event.id,
+                       page=attendees.prev_num) if attendees.has_prev else None
+    return render_template('event.html', title=event.title, event=event,
+                           going_count=attendees.total,
+                           attendees=attendees.items,
+                           my_rsvp_status=rsvp_statuses(current_user,
+                                                        [event.id]),
+                           rsvp_form=EmptyForm(),
+                           rsvp_next=url_for('main.event_detail',
+                                             id=event.id),
+                           next_url=next_url, prev_url=prev_url)
+
+
+@bp.route('/events/<int:id>/rsvp', methods=['POST'])
+@login_required
+def rsvp_event(id):
+    event = db.first_or_404(sa.select(Event).where(Event.id == id))
+    destination = local_path(request.form.get('next'),
+                             url_for('main.event_detail', id=event.id))
+    form = EmptyForm()
+    status = request.form.get('status')
+    if not form.validate_on_submit() or \
+            status not in (RSVP_GOING, RSVP_NOT_GOING, RSVP_REMOVE):
+        return redirect(destination)
+    try:
+        if status == RSVP_REMOVE:
+            event.clear_rsvp(current_user)
+            flash(_('Your RSVP has been removed.'))
+        else:
+            event.set_rsvp(current_user, status)
+            if status == RSVP_GOING:
+                flash(_('You are going to this event.'))
+            else:
+                flash(_('You are not going to this event.'))
+    except PastEventError:
+        flash(_('You cannot RSVP to a past event.'))
+    return redirect(destination)
+
+
+@bp.route('/my_rsvps')
+@login_required
+def my_rsvps():
+    page = request.args.get('page', 1, type=int)
+    going = db.paginate(current_user.upcoming_going_select(), page=page,
+                        per_page=current_app.config['POSTS_PER_PAGE'],
+                        error_out=False)
+    next_url = url_for('main.my_rsvps', page=going.next_num) \
+        if going.has_next else None
+    prev_url = url_for('main.my_rsvps', page=going.prev_num) \
+        if going.has_prev else None
+    return render_template('my_rsvps.html', title=_('My RSVPs'),
+                           events=going.items, next_url=next_url,
+                           prev_url=prev_url)
