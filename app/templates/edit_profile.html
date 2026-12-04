@@ -4,4 +4,14 @@
 {% block content %}
     <h1>{{ _('Edit Profile') }}</h1>
     {{ wtf.quick_form(form) }}
+    {% if current_user.has_avatar %}
+    <div class="mt-4">
+        <img src="{{ current_user.avatar(96) }}" alt="{{ _('Your current profile picture') }}">
+        <p class="text-body-secondary mt-2">{{ _('PNG or JPEG, up to 2 MB') }}</p>
+        <form action="{{ url_for('main.remove_avatar') }}" method="post">
+            {{ remove_form.hidden_tag() }}
+            {{ remove_form.submit(id='remove-avatar', data_testid='remove-avatar', value=_('Remove picture'), class_='btn btn-outline-danger') }}
+        </form>
+    </div>
+    {% endif %}
 {% endblock %}

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from flask import request
 from flask_wtf import FlaskForm
+from flask_wtf.file import FileField
 from wtforms import BooleanField, StringField, SubmitField, TextAreaField, \
     DateTimeLocalField
 from wtforms.validators import ValidationError, DataRequired, InputRequired, \
@@ -8,6 +9,7 @@ from wtforms.validators import ValidationError, DataRequired, InputRequired, \
 import sqlalchemy as sa
 from flask_babel import _, lazy_gettext as _l
 from app import db
+from app.avatars import AvatarError, process_avatar
 from app.models import User
 
 
@@ -15,11 +17,14 @@ class EditProfileForm(FlaskForm):
     username = StringField(_l('Username'), validators=[DataRequired()])
     about_me = TextAreaField(_l('About me'),
                              validators=[Length(min=0, max=140)])
+    avatar = FileField(_l('Profile picture'))
     submit = SubmitField(_l('Submit'))
 
     def __init__(self, original_username, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.original_username = original_username
+        # The stored PNG for a valid upload, set by validate_avatar.
+        self.avatar_png = None
 
     def validate_username(self, username):
         if username.data != self.original_username:
@@ -27,6 +32,14 @@ class EditProfileForm(FlaskForm):
                 User.username == username.data))
             if user is not None:
                 raise ValidationError(_('Please use a different username.'))
+
+    def validate_avatar(self, avatar):
+        if not avatar.data:
+            return
+        try:
+            self.avatar_png = process_avatar(avatar.data.read())
+        except AvatarError as error:
+            raise ValidationError(error.message)
 
 
 class EmptyForm(FlaskForm):

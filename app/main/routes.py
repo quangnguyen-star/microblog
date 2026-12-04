@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from io import BytesIO
 from urllib.parse import urlsplit
 from flask import render_template, flash, redirect, url_for, request, g, \
     current_app, abort
@@ -6,7 +7,9 @@ from flask_login import current_user, login_required
 from flask_babel import _, get_locale
 import sqlalchemy as sa
 from langdetect import detect, LangDetectException
+from PIL import Image
 from app import db
+from app.avatars import AVATAR_SIZE
 from app.main.forms import EditProfileForm, EmptyForm, PostForm, SearchForm, \
     MessageForm, EventForm, PostSearchForm
 from app.models import User, Post, Message, Notification, Event, Rsvp, \
@@ -16,6 +19,8 @@ from app.translate import translate
 from app.main import bp
 
 RSVP_REMOVE = 'remove'
+AVATAR_MIN_SIZE = 16
+AVATAR_CACHE_SECONDS = 24 * 60 * 60
 
 
 @bp.before_app_request
@@ -102,18 +107,63 @@ def user_popup(username):
 @bp.route('/edit_profile', methods=['GET', 'POST'])
 @login_required
 def edit_profile():
-    form = EditProfileForm(current_user.username)
+    # A field missing from the POST keeps its stored value, so a request
+    # that only carries the picture leaves the username and bio alone.
+    form = EditProfileForm(current_user.username, data={
+        'username': current_user.username, 'about_me': current_user.about_me})
     if form.validate_on_submit():
         current_user.username = form.username.data
         current_user.about_me = form.about_me.data
+        if form.avatar_png is not None:
+            current_user.set_avatar(form.avatar_png)
         db.session.commit()
         flash(_('Your changes have been saved.'))
         return redirect(url_for('main.edit_profile'))
-    elif request.method == 'GET':
-        form.username.data = current_user.username
-        form.about_me.data = current_user.about_me
     return render_template('edit_profile.html', title=_('Edit Profile'),
-                           form=form)
+                           form=form, remove_form=EmptyForm())
+
+
+@bp.route('/edit_profile/remove_avatar', methods=['POST'])
+@login_required
+def remove_avatar():
+    form = EmptyForm()
+    if form.validate_on_submit():
+        current_user.clear_avatar()
+        db.session.commit()
+        flash(_('Your picture has been removed.'))
+    return redirect(url_for('main.edit_profile'))
+
+
+@bp.route('/avatar/<int:id>')
+def avatar_image(id):
+    user = db.session.get(User, id)
+    if user is None or not user.has_avatar:
+        abort(404)
+    size = request.args.get('s', AVATAR_SIZE, type=int)
+    if not AVATAR_MIN_SIZE <= size <= AVATAR_SIZE:
+        size = AVATAR_SIZE
+    # avatar_data is deferred, so a revalidation costs no image read.
+    etag = f'{user.id}-{user.avatar_updated_at:%Y%m%d%H%M%S%f}-{size}'
+    if request.if_none_match.contains_weak(etag):
+        response = current_app.response_class(
+            status=304, mimetype='image/png')
+    else:
+        response = current_app.response_class(
+            scaled_avatar(user.avatar_data, size), mimetype='image/png')
+    response.set_etag(etag)
+    response.cache_control.public = True
+    response.cache_control.max_age = AVATAR_CACHE_SECONDS
+    return response
+
+
+def scaled_avatar(png, size):
+    """The stored picture at size x size, never larger than it is."""
+    image = Image.open(BytesIO(png))
+    if size >= image.width:
+        return png
+    out = BytesIO()
+    image.resize((size, size), Image.Resampling.LANCZOS).save(out, 'PNG')
+    return out.getvalue()
 
 
 @bp.route('/follow/<username>', methods=['POST'])

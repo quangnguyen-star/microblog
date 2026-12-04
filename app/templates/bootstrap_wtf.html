@@ -45,9 +45,12 @@
 {% endmacro %}
 
 {% macro quick_form(form, action="", method="post", id="", novalidate=False) %}
+{%- set files = namespace(present=false) %}
+{%- for field in form %}{% if field.widget.input_type == 'file' %}{% set files.present = true %}{% endif %}{% endfor %}
 <form
   {%- if action != None %} action="{{ action }}"{% endif -%}
   {%- if method %} method="{{ method }}"{% endif %}
+  {%- if files.present %} enctype="multipart/form-data"{% endif %}
   {%- if id %} id="{{ id }}"{% endif -%}
   {%- if novalidate %} novalidate{% endif -%}>
   {{ form.hidden_tag() }}
