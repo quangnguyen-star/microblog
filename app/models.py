@@ -227,6 +227,47 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
             .order_by(Event.starts_at, Event.id)
         )
 
+    def bookmark(self, post):
+        """Save the post for this user and commit; False if already saved.
+
+        Two first-time saves of the same post can race past has_bookmarked();
+        the loser hits the unique constraint, so it rolls back and reports
+        the post as already saved. The winner's row, and its timestamp, stay.
+        """
+        if self.has_bookmarked(post):
+            return False
+        db.session.add(Bookmark(user=self, post=post))
+        try:
+            db.session.commit()
+        except sa.exc.IntegrityError:
+            db.session.rollback()
+            existing = db.session.scalar(sa.select(Bookmark.id).where(
+                Bookmark.user_id == self.id, Bookmark.post_id == post.id))
+            if existing is None:
+                raise
+            return False
+        return True
+
+    def unbookmark(self, post):
+        """Remove the user's bookmark and commit; False if they had none."""
+        result = db.session.execute(sa.delete(Bookmark).where(
+            Bookmark.user_id == self.id, Bookmark.post_id == post.id))
+        db.session.commit()
+        return result.rowcount > 0
+
+    def has_bookmarked(self, post):
+        query = sa.select(Bookmark.id).where(Bookmark.user_id == self.id,
+                                             Bookmark.post_id == post.id)
+        return db.session.scalar(query) is not None
+
+    def bookmarked_posts_select(self):
+        return (
+            sa.select(Post)
+            .join(Bookmark, Bookmark.post_id == Post.id)
+            .where(Bookmark.user_id == self.id)
+            .order_by(Bookmark.timestamp.desc(), Bookmark.id.desc())
+        )
+
     def to_dict(self, include_email=False):
         data = {
             'id': self.id,
@@ -519,3 +560,34 @@ def going_counts(event_ids):
     )
     counts = dict(db.session.execute(query).tuples().all())
     return {event_id: counts.get(event_id, 0) for event_id in event_ids}
+
+
+class Bookmark(db.Model):
+    __tablename__ = 'bookmark'
+    __table_args__ = (
+        sa.UniqueConstraint('user_id', 'post_id',
+                            name='uq_bookmark_user_post'),
+    )
+
+    id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    user_id: so.Mapped[int] = so.mapped_column(sa.ForeignKey(User.id),
+                                               index=True)
+    post_id: so.Mapped[int] = so.mapped_column(
+        sa.ForeignKey(Post.id, ondelete='CASCADE'), index=True)
+    timestamp: so.Mapped[datetime] = so.mapped_column(
+        default=lambda: datetime.now(timezone.utc))
+
+    user: so.Mapped[User] = so.relationship()
+    post: so.Mapped[Post] = so.relationship()
+
+    def __repr__(self):
+        return '<Bookmark {} {}>'.format(self.user_id, self.post_id)
+
+
+def bookmarked_post_ids(user, post_ids):
+    post_ids = list(post_ids)
+    if not post_ids:
+        return set()
+    query = sa.select(Bookmark.post_id).where(
+        Bookmark.user_id == user.id, Bookmark.post_id.in_(post_ids))
+    return set(db.session.scalars(query))
