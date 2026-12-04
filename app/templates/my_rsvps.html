@@ -11,6 +11,15 @@
                 <time datetime="{{ event.starts_at.strftime('%Y-%m-%dT%H:%MZ') }}">{{ event.starts_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>
                 &middot; {{ event.location }}
             </p>
+            <p class="mb-0 mt-2">
+                <img class="align-middle me-2" src="{{ event.author.avatar(32) }}" width="32" height="32" alt="">
+                <small class="text-muted">
+                    {% set author_link %}
+                        <a href="{{ url_for('main.user', username=event.author.username) }}">{{ event.author.username }}</a>
+                    {% endset %}
+                    {{ _('Posted by %(username)s', username=author_link) }}
+                </small>
+            </p>
         </li>
         {% endfor %}
     </ul>

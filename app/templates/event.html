@@ -33,6 +33,7 @@
         {% for attendee in attendees %}
         <li class="list-group-item">
             <a href="{{ url_for('main.user', username=attendee.username) }}">{{ attendee.username }}</a>
+            <img class="ms-2 align-middle" src="{{ attendee.avatar(32) }}" width="32" height="32" alt="">
         </li>
         {% endfor %}
     </ul>
