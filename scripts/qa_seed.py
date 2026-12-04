@@ -38,13 +38,23 @@ run), and a second word shared by 26 posts of the attendee, one more than a
 page. The QA user follows the attendee and not the organizer, and has a post
 of its own among the matches, so the followed filter has something to keep
 and something to drop.
+
+The Profile pictures suite starts from stored pictures, because the QA runner
+can only upload text files and so cannot upload a real PNG through the form:
+the QA user has an uploaded picture (the start of the Remove picture stage),
+and a fourth user, the avatar member, has one too, with a post of their own
+(the start of the stage that looks at a member's picture). Both are written
+through the app's own User.set_avatar, only when the app has it, so the seed
+also runs on an app without that feature.
 """
 import contextlib
 import json
 import os
 import re
 import secrets
+import struct
 import sys
+import zlib
 from datetime import datetime, timedelta, timezone
 
 UNUSABLE_HASH = '!'
@@ -53,6 +63,20 @@ QA_EMAIL = re.compile(r'qa\+[^@\s]+@[^@\s]+', re.IGNORECASE)
 
 def slug(text, limit):
     return re.sub(r'[^A-Za-z0-9_-]+', '-', text)[:limit]
+
+
+def solid_png(side, rgb):
+    """A valid side x side RGB PNG of one colour, built without Pillow."""
+    def chunk(kind, data):
+        body = kind + data
+        return (struct.pack('>I', len(data)) + body
+                + struct.pack('>I', zlib.crc32(body)))
+
+    rows = (b'\x00' + bytes(rgb) * side) * side
+    return (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', side, side, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows))
+            + chunk(b'IEND', b''))
 
 
 def main(args):
@@ -145,9 +169,15 @@ def main(args):
         organizer = new_user('organizer')
         attendee = new_user('attendee')
         quiet = new_user('quiet')
+        avatar_member = new_user('avatar')
         organizer_post = new_post(organizer, 'organizer first post')
         new_post(organizer, 'organizer second post')
         attendee_post = new_post(attendee, 'attendee first post')
+        avatar_post = new_post(avatar_member, 'avatar first post')
+        if hasattr(User, 'set_avatar'):
+            picture = solid_png(256, (42, 127, 255))
+            avatar_member.set_avatar(picture)
+            login_user.set_avatar(picture)
         own_event = new_event(login_user, 'own-first', nth_soonest(0))
         own_later_event = new_event(login_user, 'own-later', nth_soonest(1))
         author_event = new_event(login_user, 'author-view', nth_soonest(2))
@@ -229,6 +259,9 @@ def main(args):
             'quiet_id': quiet.id,
             'quiet_username': quiet.username,
             'quiet_email': quiet.email,
+            'avatar_user_id': avatar_member.id,
+            'avatar_username': avatar_member.username,
+            'avatar_post_body': avatar_post.body,
             'login_user_id': login_user.id,
             'login_username': login_user.username,
             'event_id': upcoming_event.id,

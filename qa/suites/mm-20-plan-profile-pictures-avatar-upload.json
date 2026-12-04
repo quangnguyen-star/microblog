@@ -1,0 +1,375 @@
+{
+  "_about": "Profile pictures (MM-20). One scenario per stage the QA runner can drive, all signed in as the QA user: the Edit Profile form refuses a text file named .png with 'Please upload a PNG or JPEG image.' and saves nothing (MM-23, AC-1.1, AC-3.1); a member with an uploaded picture removes it with Remove picture and the app's image route has nothing for them afterwards, so the Gravatar is back (MM-23, AC-6); and the profile of a member with an uploaded picture is served that picture by the app itself at the sizes of the profile page, a post and the popup (MM-23, MM-22, AC-4). The app is server-rendered and has no JSON read a session can use, so the stored picture is read back from the public image route GET /avatar/<id>?s=<size> (200 when a picture is stored, 404 when none is), and the form result by a fresh page load. Not covered, on purpose: (1) uploading a real PNG or JPEG through the form (AC-1, AC-2): the QA runner's upload step takes only UTF-8 text fixtures and a PNG or JPEG is binary, so the happy upload cannot be driven; the seed stores the pictures this suite starts from instead; (2) the over-2-MB refusal (AC-3.2) for the same reason; (3) the token API (AC-7, AC-8, AC-9.1, MM-24): QA gives a run no way to hold a token, a scenario may not send an Authorization header, and an api step sends JSON only, not the multipart upload; (4) the small avatars on the Events, event detail and My RSVPs lists (AC-9.2, MM-25): the images have alt=\"\" and no test id, so no locator can name them; (5) which image a page shows: the suite language cannot read an img src, so a page that still showed the Gravatar would not fail the display scenario, only a missing or broken image route does.",
+  "_note": "QA_SEED_CMD must print these keys (read as {{secret:QA_SEED_<KEY>}}), on top of login_username which the other suites read. login_user_id: id of the $QA_LOGIN_EMAIL user, who has an uploaded picture when the seed ends (User.set_avatar) and so GET /avatar/<id> answers 200 for them; the Remove picture scenario is the only one that changes it. avatar_user_id, avatar_username: a member other than the QA user with an uploaded picture. avatar_post_body: the body of a post by that member, unique on the page and not a substring of any other body. Both pictures are 256x256 PNGs written through the app's own User.set_avatar. The refusal scenario also reads the QA user's picture still stored, so it must run before the Remove picture scenario, which is last in the file.",
+  "schema_version": "1.1.0",
+  "run_id": "mm-20-profile-pictures",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "_note": "parallelism 1: the scenarios share one run and one QA database, and the QA user's picture is shared state.",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "mm-20-profile-pictures",
+    "email": "qa+mm-20-profile-pictures@gomu.ai",
+    "tag": "QA RUN mm-20-profile-pictures"
+  },
+  "scenarios": [
+    {
+      "name": "A member picks a text file named .png on Edit Profile and the form refuses it with a clear error and saves nothing",
+      "tags": [
+        "MM-23",
+        "AC-1.1",
+        "AC-3",
+        "AC-3.1"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Edit Profile page signed in",
+          "url": "/edit_profile"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the form has the file field for the picture",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "label",
+              "name": "Profile picture"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type a new About me, so a save would show",
+          "target": {
+            "by": "label",
+            "name": "About me"
+          },
+          "value": "unsaved {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "upload",
+          "intent": "choose a text file that only has a .png name as the picture",
+          "target": {
+            "by": "label",
+            "name": "Profile picture"
+          },
+          "file": "fixtures/not-an-image.png"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "submit the form",
+          "target": {
+            "by": "role",
+            "role": "button",
+            "name": "Submit",
+            "exact": true
+          }
+        },
+        {
+          "_note": "The error text has no run marker, so it is a visible assert on the element and not a text_present.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the form shows the picture error under the file field",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Please upload a PNG or JPEG image.",
+              "nth": 0
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no 'Your changes have been saved.' message is shown",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "Your changes have been saved.",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "load the Edit Profile page again so the stored profile comes fresh from the server",
+          "url": "/edit_profile"
+        },
+        {
+          "_note": "qa_mint and the seed set the QA user's About me to the user's email, so a refused form that saved the typed text anywhere would show here.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "nothing was saved: About me is still what it was",
+          "expected": {
+            "kind": "value_equals",
+            "target": {
+              "by": "label",
+              "name": "About me"
+            },
+            "value": "{{secret:QA_LOGIN_EMAIL}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's stored picture is still shown under the form",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "img",
+              "name": "Your current profile picture",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the app still serves the member's stored picture: the refused upload cleared nothing",
+          "method": "GET",
+          "api_path": "/avatar/{{secret:QA_SEED_LOGIN_USER_ID}}?s=96",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member opens the profile of someone with an uploaded picture and the app serves that picture itself at each size",
+      "tags": [
+        "MM-23",
+        "MM-22",
+        "AC-4",
+        "AC-4.1",
+        "AC-4.2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the profile page of the member who has an uploaded picture",
+          "url": "/user/{{secret:QA_SEED_AVATAR_USERNAME}}"
+        },
+        {
+          "_note": "A signed-out visitor is bounced to the login page, so the member's profile path is the result of the navigation.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the browser is on the avatar member's own profile route, not the login page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_AVATAR_USERNAME}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile page is the member's",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "{{secret:QA_SEED_AVATAR_USERNAME}}",
+              "exact": false
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's post is listed under it, next to its avatar",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_AVATAR_POST_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the app serves the stored picture at the profile page's size (256)",
+          "method": "GET",
+          "api_path": "/avatar/{{secret:QA_SEED_AVATAR_USER_ID}}?s=256",
+          "status": 200
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the app serves the stored picture at the post's size (70)",
+          "method": "GET",
+          "api_path": "/avatar/{{secret:QA_SEED_AVATAR_USER_ID}}?s=70",
+          "status": 200
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the app serves the stored picture at the user popup's size (64)",
+          "method": "GET",
+          "api_path": "/avatar/{{secret:QA_SEED_AVATAR_USER_ID}}?s=64",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member with an uploaded picture removes it and the app has no stored picture for them, so the Gravatar is back",
+      "tags": [
+        "MM-23",
+        "AC-6",
+        "AC-6.1",
+        "AC-6.2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Edit Profile page signed in",
+          "url": "/edit_profile"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows the member's current uploaded picture",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "img",
+              "name": "Your current profile picture",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member has an uploaded picture, so Remove picture is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Remove picture",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the app serves the member's stored picture from its own image route",
+          "method": "GET",
+          "api_path": "/avatar/{{secret:QA_SEED_LOGIN_USER_ID}}?s=96",
+          "status": 200
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Remove picture",
+          "target": {
+            "by": "role",
+            "role": "button",
+            "name": "Remove picture",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page confirms the picture was removed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Your picture has been removed.",
+              "nth": 0
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is back on the Edit Profile page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/edit_profile"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "without an uploaded picture Remove picture is gone",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "button",
+              "name": "Remove picture",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the current uploaded picture is no longer shown",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "img",
+              "name": "Your current profile picture",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the stored picture is gone: the image route has nothing for the member, so the Gravatar is used",
+          "method": "GET",
+          "api_path": "/avatar/{{secret:QA_SEED_LOGIN_USER_ID}}?s=96",
+          "status": 404
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the member's own profile page",
+          "url": "/user/{{secret:QA_SEED_LOGIN_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile page still opens for the member",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "{{secret:QA_SEED_LOGIN_USERNAME}}",
+              "exact": false
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
