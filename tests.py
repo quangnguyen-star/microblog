@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+from base64 import b64encode
 from datetime import date, datetime, timezone, timedelta
 from urllib.parse import urlsplit, parse_qs
 import unittest
@@ -652,6 +653,207 @@ class PostSearchCase(unittest.TestCase):
             'language': 'en',
             'author': {'id': self.john.id, 'username': 'john'},
         })
+
+
+class SearchApiCase(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(TestConfig)
+        self.app_context = self.app.app_context()
+        self.app_context.push()
+        db.create_all()
+        self.client = self.app.test_client()
+        self.john = self.add_user('john')
+        self.susan = self.add_user('susan')
+        self.mary = self.add_user('mary')
+
+    def tearDown(self):
+        db.session.remove()
+        db.drop_all()
+        self.app_context.pop()
+
+    def add_user(self, username):
+        user = User(username=username, email=username + '@example.com')
+        user.set_password('test-password')
+        db.session.add(user)
+        db.session.commit()
+        return user
+
+    def add_post(self, author, body, timestamp=datetime(2026, 12, 4, 10, 0)):
+        post = Post(body=body, author=author, timestamp=timestamp)
+        db.session.add(post)
+        db.session.commit()
+        return post
+
+    def auth(self, user):
+        credentials = b64encode(
+            (user.username + ':test-password').encode()).decode()
+        response = self.client.post(
+            '/api/tokens', headers={'Authorization': 'Basic ' + credentials})
+        self.assertEqual(response.status_code, 200)
+        return {'Authorization': 'Bearer ' + response.get_json()['token']}
+
+    def search(self, params, user=None):
+        return self.client.get('/api/posts/search', query_string=params,
+                               headers=self.auth(user or self.john))
+
+    def link_query(self, link):
+        location = urlsplit(link)
+        self.assertEqual(location.path, '/api/posts/search')
+        return {key: value[0] for key, value in
+                parse_qs(location.query).items()}
+
+    def assertBadRequest(self, params, message):
+        response = self.search(params)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json(),
+                         {'error': 'Bad Request', 'message': message})
+
+    def test_response_shape(self):
+        post = self.add_post(self.susan, 'Coffee morning')
+        post.language = 'en'
+        db.session.commit()
+        response = self.search({'q': 'coffee'})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data['items'], [{
+            'id': post.id,
+            'body': 'Coffee morning',
+            'timestamp': '2026-12-04T10:00:00+00:00',
+            'language': 'en',
+            'author': {'id': self.susan.id, 'username': 'susan'},
+        }])
+        self.assertEqual(data['_meta'], {
+            'page': 1, 'per_page': 10, 'total_pages': 1, 'total_items': 1})
+        self.assertEqual(self.link_query(data['_links']['self']),
+                         {'q': 'coffee', 'page': '1', 'per_page': '10'})
+        self.assertIsNone(data['_links']['next'])
+        self.assertIsNone(data['_links']['prev'])
+
+    def test_results_are_newest_first(self):
+        for hour in [9, 12, 10]:
+            self.add_post(self.susan, f'coffee at {hour}',
+                          datetime(2026, 12, 4, hour, 0))
+        data = self.search({'q': 'coffee'}).get_json()
+        self.assertEqual([item['body'] for item in data['items']],
+                         ['coffee at 12', 'coffee at 10', 'coffee at 9'])
+
+    def test_paging_with_per_page(self):
+        for i in range(12):
+            self.add_post(self.susan, f'coffee {i}',
+                          datetime(2026, 12, 4, 10, i))
+        self.add_post(self.susan, 'tea')
+        data = self.search({'q': 'coffee', 'per_page': 5}).get_json()
+        self.assertEqual(data['_meta'], {
+            'page': 1, 'per_page': 5, 'total_pages': 3, 'total_items': 12})
+        self.assertEqual(len(data['items']), 5)
+        self.assertIsNone(data['_links']['prev'])
+        self.assertEqual(self.link_query(data['_links']['next']),
+                         {'q': 'coffee', 'page': '2', 'per_page': '5'})
+        last = self.search({'q': 'coffee', 'per_page': 5, 'page': 3})
+        data = last.get_json()
+        self.assertEqual(data['_meta']['page'], 3)
+        self.assertEqual(len(data['items']), 2)
+        self.assertIsNone(data['_links']['next'])
+        self.assertEqual(self.link_query(data['_links']['prev']),
+                         {'q': 'coffee', 'page': '2', 'per_page': '5'})
+
+    def test_per_page_is_capped_at_100(self):
+        self.add_post(self.susan, 'coffee')
+        data = self.search({'q': 'coffee', 'per_page': 500}).get_json()
+        self.assertEqual(data['_meta']['per_page'], 100)
+
+    def test_junk_page_falls_back_to_the_first_page(self):
+        self.add_post(self.susan, 'coffee')
+        for value in ['abc', '0', '-2']:
+            data = self.search({'q': 'coffee', 'page': value}).get_json()
+            self.assertEqual(data['_meta']['page'], 1, value)
+            self.assertEqual(len(data['items']), 1, value)
+
+    def test_page_past_the_end_is_empty(self):
+        self.add_post(self.susan, 'coffee')
+        response = self.search({'q': 'coffee', 'page': 9})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()['items'], [])
+
+    def test_no_matches(self):
+        self.add_post(self.susan, 'tea')
+        response = self.search({'q': 'coffee'})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data['items'], [])
+        self.assertEqual(data['_meta']['total_items'], 0)
+        self.assertIsNone(data['_links']['next'])
+        self.assertIsNone(data['_links']['prev'])
+
+    def test_links_carry_the_given_filters(self):
+        self.john.follow(self.susan)
+        db.session.commit()
+        for i in range(2):
+            self.add_post(self.susan, f'coffee {i}',
+                          datetime(2026, 12, 4, 10, i))
+        params = {'q': 'coffee', 'author': 'susan', 'from': '2026-12-01',
+                  'to': '2026-12-31', 'followed': '1', 'per_page': 1}
+        data = self.search(params).get_json()
+        self.assertEqual(data['_meta']['total_items'], 2)
+        expected = {'q': 'coffee', 'author': 'susan', 'from': '2026-12-01',
+                    'to': '2026-12-31', 'followed': '1', 'per_page': '1'}
+        self.assertEqual(self.link_query(data['_links']['self']),
+                         {**expected, 'page': '1'})
+        self.assertEqual(self.link_query(data['_links']['next']),
+                         {**expected, 'page': '2'})
+
+    def test_author_and_date_filters(self):
+        self.add_post(self.susan, 'coffee early', datetime(2026, 12, 1, 8, 0))
+        self.add_post(self.susan, 'coffee late', datetime(2026, 12, 20, 8, 0))
+        self.add_post(self.mary, 'coffee mary', datetime(2026, 12, 20, 9, 0))
+        data = self.search({'q': 'coffee', 'author': 'susan',
+                            'from': '2026-12-10'}).get_json()
+        self.assertEqual([item['body'] for item in data['items']],
+                         ['coffee late'])
+
+    def test_followed_returns_only_posts_by_followed_authors(self):
+        self.john.follow(self.susan)
+        self.mary.follow(self.john)
+        db.session.commit()
+        self.add_post(self.john, 'coffee from john')
+        self.add_post(self.susan, 'coffee from susan')
+        self.add_post(self.mary, 'coffee from mary')
+        data = self.search({'q': 'coffee', 'followed': '1'}).get_json()
+        self.assertEqual([item['body'] for item in data['items']],
+                         ['coffee from susan'])
+        data = self.search({'q': 'coffee', 'followed': '1'},
+                           user=self.mary).get_json()
+        self.assertEqual([item['body'] for item in data['items']],
+                         ['coffee from john'])
+
+    def test_missing_or_blank_keywords(self):
+        self.assertBadRequest({}, 'Please enter keywords.')
+        self.assertBadRequest({'q': '   '}, 'Please enter keywords.')
+
+    def test_bad_date(self):
+        self.assertBadRequest({'q': 'coffee', 'from': '2026-13-45'},
+                              'Please enter a valid date.')
+        self.assertBadRequest({'q': 'coffee', 'to': 'yesterday'},
+                              'Please enter a valid date.')
+
+    def test_to_before_from(self):
+        self.assertBadRequest({'q': 'coffee', 'from': '2026-12-10',
+                               'to': '2026-12-01'},
+                              'The to-date must not be before the from-date.')
+
+    def test_unknown_author(self):
+        self.assertBadRequest({'q': 'coffee', 'author': 'nobody'},
+                              'No user with that username.')
+
+    def test_token_is_required(self):
+        self.add_post(self.susan, 'coffee')
+        response = self.client.get('/api/posts/search?q=coffee')
+        self.assertEqual(response.status_code, 401)
+        response = self.client.get(
+            '/api/posts/search?q=coffee',
+            headers={'Authorization': 'Bearer not-a-real-token'})
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.get_json(), {'error': 'Unauthorized'})
 
 
 if __name__ == '__main__':
