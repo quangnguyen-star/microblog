@@ -380,7 +380,7 @@ class Task(db.Model):
         return job.meta.get('progress', 0) if job is not None else 100
 
 
-class Event(db.Model):
+class Event(PaginatedAPIMixin, db.Model):
     id: so.Mapped[int] = so.mapped_column(primary_key=True)
     title: so.Mapped[str] = so.mapped_column(sa.String(120))
     starts_at: so.Mapped[datetime] = so.mapped_column(index=True)
@@ -451,6 +451,53 @@ class Event(db.Model):
             Rsvp.event_id == self.id, Rsvp.user_id == user.id))
         db.session.commit()
         return result.rowcount > 0
+
+    def to_dict(self, going_count=None):
+        if going_count is None:
+            going_count = self.going_count()
+        return {
+            'id': self.id,
+            'title': self.title,
+            'starts_at': self.starts_at.replace(
+                tzinfo=timezone.utc).isoformat(),
+            'location': self.location,
+            'description': self.description or None,
+            'author': {
+                'id': self.user_id,
+                'username': self.author.username
+            },
+            'going_count': going_count,
+            '_links': {
+                'attendees': url_for('api.get_event_attendees', id=self.id),
+                'rsvp': url_for('api.rsvp_event', id=self.id)
+            }
+        }
+
+    @staticmethod
+    def to_collection_dict(query, page, per_page, endpoint, **kwargs):
+        # Same shape as PaginatedAPIMixin, but the going counts for the whole
+        # page come from one grouped query rather than one query per event.
+        resources = db.paginate(query, page=page, per_page=per_page,
+                                error_out=False)
+        counts = going_counts(event.id for event in resources.items)
+        return {
+            'items': [event.to_dict(going_count=counts[event.id])
+                      for event in resources.items],
+            '_meta': {
+                'page': page,
+                'per_page': per_page,
+                'total_pages': resources.pages,
+                'total_items': resources.total
+            },
+            '_links': {
+                'self': url_for(endpoint, page=page, per_page=per_page,
+                                **kwargs),
+                'next': url_for(endpoint, page=page + 1, per_page=per_page,
+                                **kwargs) if resources.has_next else None,
+                'prev': url_for(endpoint, page=page - 1, per_page=per_page,
+                                **kwargs) if resources.has_prev else None
+            }
+        }
 
 
 class Rsvp(db.Model):
