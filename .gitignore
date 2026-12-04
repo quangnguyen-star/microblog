@@ -37,5 +37,12 @@ nosetests.xml
 .pydevproject
 
 venv
+.venv/
 app.db
 microblog.log*
+
+# fleet lifecycle state (pidfile etc.)
+.fleet/
+
+# local env: never commit real secrets
+.env
