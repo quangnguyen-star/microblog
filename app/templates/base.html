@@ -36,6 +36,9 @@
             <li class="nav-item">
               <a class="nav-link"{% if request.endpoint == 'main.my_rsvps' %} aria-current="page"{% endif %} href="{{ url_for('main.my_rsvps') }}">{{ _('My RSVPs') }}</a>
             </li>
+            <li class="nav-item">
+              <a class="nav-link"{% if request.endpoint == 'main.search' %} aria-current="page"{% endif %} href="{{ url_for('main.search') }}">{{ _('Search') }}</a>
+            </li>
             {% endif %}
             {% if g.search_form %}
             <form class="navbar-form navbar-left" method="get" action="{{ url_for('main.search') }}">

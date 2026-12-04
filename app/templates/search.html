@@ -1,10 +1,41 @@
 {% extends "base.html" %}
 
 {% block content %}
-    <h1>{{ _('Search Results') }}</h1>
+    {% macro search_field(field, testid) %}
+        <div class="mb-3">
+            {{ field.label(class='form-label') }}
+            {% if field.errors %}
+            {{ field(class='form-control is-invalid', **{'data-testid': testid, 'aria-invalid': 'true', 'aria-describedby': field.id ~ '-error'}) }}
+            {% for error in field.errors %}
+            <div class="invalid-feedback" id="{{ field.id }}-error" data-testid="{{ testid }}-error">{{ error }}</div>
+            {% endfor %}
+            {% else %}
+            {{ field(class='form-control', **{'data-testid': testid}) }}
+            {% endif %}
+        </div>
+    {% endmacro %}
+
+    <h1>{{ _('Search') }}</h1>
+    <form method="get" action="{{ url_for('main.search') }}" data-testid="search-form" novalidate>
+        {{ search_field(form.q, 'search-q') }}
+        {{ search_field(form.author, 'search-author') }}
+        {{ search_field(form['from'], 'search-from') }}
+        {{ search_field(form.to, 'search-to') }}
+        <div class="form-check mb-3">
+            {{ form.followed(class='form-check-input', **{'data-testid': 'search-followed'}) }}
+            {{ form.followed.label(class='form-check-label') }}
+        </div>
+        <button type="submit" class="btn btn-primary mb-3" data-testid="search-submit">{{ _('Search') }}</button>
+    </form>
+    {% if searched %}
+    <h2 class="h4 mt-3" data-testid="search-count">{{ _('%(count)d posts found', count=total) }}</h2>
+    {% if total == 0 %}
+    <p data-testid="search-empty">{{ _('No posts match your search.') }}</p>
+    {% endif %}
     {% for post in posts %}
         {% include '_post.html' %}
     {% endfor %}
+    {% if prev_url or next_url %}
     <nav aria-label="Post navigation">
         <ul class="pagination">
             <li class="page-item{% if not prev_url %} disabled{% endif %}">
@@ -19,4 +50,6 @@
             </li>
         </ul>
     </nav>
+    {% endif %}
+    {% endif %}
 {% endblock %}

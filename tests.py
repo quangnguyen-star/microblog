@@ -14,7 +14,6 @@ from config import Config
 class TestConfig(Config):
     TESTING = True
     SQLALCHEMY_DATABASE_URI = 'sqlite://'
-    ELASTICSEARCH_URL = None
 
 
 class UserModelCase(unittest.TestCase):
@@ -653,6 +652,288 @@ class PostSearchCase(unittest.TestCase):
             'language': 'en',
             'author': {'id': self.john.id, 'username': 'john'},
         })
+
+
+class SearchRouteTestConfig(TestConfig):
+    WTF_CSRF_ENABLED = False
+
+
+class SearchRouteCase(unittest.TestCase):
+    """Requests run in their own app contexts, as in EventRouteCase."""
+
+    def setUp(self):
+        self.app = create_app(SearchRouteTestConfig)
+        with self.app.app_context():
+            db.create_all()
+            users = {}
+            for username in ['john', 'susan', 'mary']:
+                users[username] = User(username=username,
+                                       email=username + '@example.com')
+                users[username].set_password('cat')
+                db.session.add(users[username])
+            db.session.commit()
+            users['john'].follow(users['susan'])
+            db.session.commit()
+        self.client = self.login('john')
+
+    def tearDown(self):
+        with self.app.app_context():
+            db.session.remove()
+            db.drop_all()
+
+    def login(self, username):
+        client = self.app.test_client()
+        response = client.post('/auth/login', data={
+            'username': username, 'password': 'cat'})
+        self.assertEqual(response.status_code, 302)
+        return client
+
+    def add_post(self, author, body, timestamp=datetime(2026, 12, 4, 10, 0)):
+        with self.app.app_context():
+            user = db.session.scalar(
+                sa.select(User).where(User.username == author))
+            db.session.add(Post(body=body, author=user, timestamp=timestamp))
+            db.session.commit()
+
+    def get(self, query='', client=None):
+        response = (client or self.client).get('/search' + query)
+        self.assertEqual(response.status_code, 200)
+        return response.get_data(as_text=True)
+
+    @staticmethod
+    def post_count(body):
+        return body.count('<span id="post')
+
+    @staticmethod
+    def followed_checked(body):
+        marker = body.index(' id="search-followed"')
+        return ' checked' in body[body.rindex('<input', 0, marker):
+                                  body.index('>', marker)]
+
+    @staticmethod
+    def page_links(body):
+        """The hrefs of the Newer and Older links, in that order."""
+        return [chunk.split('"', 1)[0].replace('&amp;', '&')
+                for chunk in body.split('class="page-link" href="')[1:]]
+
+    def assertSearchError(self, query, field_testid, message):
+        body = self.get(query)
+        self.assertIn(message, body)
+        self.assertIn('data-testid="{}-error"'.format(field_testid), body)
+        self.assertNotIn('data-testid="search-count"', body)
+        self.assertNotIn('data-testid="search-empty"', body)
+        self.assertEqual(self.post_count(body), 0)
+        return body
+
+    def test_anonymous_is_sent_to_login(self):
+        response = self.app.test_client().get('/search?q=coffee')
+        self.assertEqual(response.status_code, 302)
+        location = urlsplit(response.headers['Location'])
+        self.assertEqual(location.path, '/auth/login')
+        self.assertEqual(parse_qs(location.query)['next'],
+                         ['/search?q=coffee'])
+
+    def test_signed_in_sees_nav_link_and_blank_form(self):
+        index = self.client.get('/index').get_data(as_text=True)
+        self.assertIn('href="/search"', index)
+        self.assertNotIn('aria-current="page" href="/search"', index)
+        body = self.get()
+        self.assertIn('aria-current="page" href="/search"', body)
+        for testid in ['search-form', 'search-q', 'search-author',
+                       'search-from', 'search-to', 'search-followed']:
+            self.assertIn('data-testid="{}"'.format(testid), body)
+        for absent in ['search-count', 'search-empty', 'is-invalid',
+                       'invalid-feedback']:
+            self.assertNotIn(absent, body)
+        self.assertEqual(self.post_count(body), 0)
+
+    def test_page_form_ids_do_not_collide_with_the_top_bar_box(self):
+        body = self.get()
+        self.assertEqual(body.count(' id="q"'), 1)
+        for field_id in ['search-q', 'search-author', 'search-from',
+                         'search-to', 'search-followed']:
+            self.assertEqual(body.count(' id="{}"'.format(field_id)), 1)
+
+    def test_top_bar_box_shows_results_with_the_count(self):
+        self.add_post('susan', 'Coffee morning')
+        self.add_post('mary', 'zebra tea')
+        body = self.get('?q=coffee')
+        self.assertIn('data-testid="search-count"', body)
+        self.assertIn('1 posts found', body)
+        self.assertIn('Coffee morning', body)
+        self.assertNotIn('zebra tea', body)
+        self.assertIn('value="coffee"', body)
+
+    def test_keywords_narrow_the_results_newest_first(self):
+        self.add_post('john', 'Coffee morning', datetime(2026, 12, 1, 8, 0))
+        self.add_post('susan', 'MORNING coffee!', datetime(2026, 12, 2, 8, 0))
+        self.add_post('mary', 'zebra tea')
+        body = self.get('?q=morning+coffee')
+        self.assertIn('2 posts found', body)
+        self.assertLess(body.index('MORNING coffee!'),
+                        body.index('Coffee morning'))
+        self.assertNotIn('zebra tea', body)
+
+    def test_author_filter(self):
+        self.add_post('john', 'hello from john')
+        self.add_post('susan', 'hello from susan')
+        body = self.get('?q=hello&author=susan')
+        self.assertIn('1 posts found', body)
+        self.assertIn('hello from susan', body)
+        self.assertNotIn('hello from john', body)
+        self.assertIn('value="susan"', body)
+
+    def test_date_filters_cover_whole_days(self):
+        self.add_post('john', 'post early', datetime(2026, 12, 3, 23, 59, 59))
+        self.add_post('john', 'post start', datetime(2026, 12, 4, 0, 0, 0))
+        self.add_post('john', 'post end', datetime(2026, 12, 4, 23, 59, 59))
+        self.add_post('john', 'post late', datetime(2026, 12, 5, 0, 0, 0))
+        body = self.get('?q=post&from=2026-12-04&to=2026-12-04')
+        self.assertIn('2 posts found', body)
+        self.assertIn('post start', body)
+        self.assertIn('post end', body)
+        self.assertIn('value="2026-12-04"', body)
+        body = self.get('?q=post&from=2026-12-05')
+        self.assertIn('1 posts found', body)
+        self.assertIn('post late', body)
+        body = self.get('?q=post&to=2026-12-03')
+        self.assertIn('1 posts found', body)
+        self.assertIn('post early', body)
+
+    def test_only_people_i_follow(self):
+        self.add_post('john', 'hello from john')
+        self.add_post('susan', 'hello from susan')
+        self.add_post('mary', 'hello from mary')
+        body = self.get('?q=hello&followed=1')
+        self.assertIn('1 posts found', body)
+        self.assertIn('hello from susan', body)
+        self.assertTrue(self.followed_checked(body))
+        body = self.get('?q=hello')
+        self.assertIn('3 posts found', body)
+        self.assertFalse(self.followed_checked(body))
+        body = self.get('?q=hello&followed=0')
+        self.assertIn('3 posts found', body)
+        self.assertFalse(self.followed_checked(body))
+
+    def test_no_match_shows_the_empty_state(self):
+        self.add_post('susan', 'Coffee morning')
+        body = self.get('?q=nothing-like-this')
+        self.assertIn('0 posts found', body)
+        self.assertIn('data-testid="search-empty"', body)
+        self.assertIn('No posts match your search.', body)
+        self.assertEqual(self.post_count(body), 0)
+        self.assertNotIn('data-testid="search-empty"', self.get('?q=coffee'))
+
+    def test_invalid_searches_rerender_the_form_with_the_pinned_message(self):
+        cases = [
+            ('blank q', '?q=', 'search-q', 'Please enter keywords.'),
+            ('whitespace q', '?q=+++&author=susan', 'search-q',
+             'Please enter keywords.'),
+            ('only a page', '?page=2', 'search-q', 'Please enter keywords.'),
+            ('long q', '?q=' + 'a' * 201, 'search-q',
+             'Keywords must be at most 200 characters.'),
+            ('to before from', '?q=hello&from=2026-12-05&to=2026-12-04',
+             'search-to', 'The to-date must not be before the from-date.'),
+            ('unknown author', '?q=hello&author=nobody', 'search-author',
+             'No user with that username.'),
+            ('malformed from', '?q=hello&from=2026-13-45', 'search-from',
+             'Please enter a valid date.'),
+            ('malformed to', '?q=hello&to=tomorrow', 'search-to',
+             'Please enter a valid date.'),
+        ]
+        self.add_post('susan', 'hello there')
+        for name, query, testid, message in cases:
+            with self.subTest(name):
+                body = self.assertSearchError(query, testid, message)
+                self.assertIn('is-invalid', body)
+
+    def test_invalid_searches_keep_the_entered_values(self):
+        body = self.assertSearchError(
+            '?q=hello&author=nobody&from=2026-12-05&to=2026-12-06&followed=1',
+            'search-author', 'No user with that username.')
+        for value in ['hello', 'nobody', '2026-12-05', '2026-12-06']:
+            self.assertIn('value="{}"'.format(value), body)
+        self.assertTrue(self.followed_checked(body))
+
+    def test_pages_hold_25_and_the_links_keep_every_filter(self):
+        for i in range(26):
+            self.add_post('susan', 'bulk {:02d}'.format(i),
+                          datetime(2026, 12, 4, 10, i))
+        query = '?q=bulk&author=susan&from=2026-12-01&to=2026-12-31&followed=1'
+        filters = {'q': ['bulk'], 'author': ['susan'],
+                   'from': ['2026-12-01'], 'to': ['2026-12-31'],
+                   'followed': ['1']}
+
+        body = self.get(query)
+        self.assertIn('26 posts found', body)
+        self.assertEqual(self.post_count(body), 25)
+        self.assertLess(body.index('bulk 25'), body.index('bulk 01'))
+        self.assertNotIn('bulk 00', body)
+        newer, older = self.page_links(body)
+        self.assertEqual(newer, '#')
+        self.assertEqual(parse_qs(urlsplit(older).query),
+                         dict(filters, page=['2']))
+
+        body = self.get(older[len('/search'):])
+        self.assertIn('26 posts found', body)
+        self.assertEqual(self.post_count(body), 1)
+        self.assertIn('bulk 00', body)
+        newer, older = self.page_links(body)
+        self.assertEqual(older, '#')
+        self.assertEqual(parse_qs(urlsplit(newer).query),
+                         dict(filters, page=['1']))
+
+    def test_junk_and_out_of_range_pages_do_not_crash(self):
+        for i in range(3):
+            self.add_post('susan', 'post {}'.format(i))
+        for page in ['abc', '0', '-4', '']:
+            with self.subTest(page):
+                body = self.get('?q=post&page=' + page)
+                self.assertIn('3 posts found', body)
+                self.assertEqual(self.post_count(body), 3)
+        body = self.get('?q=post&page=5000')
+        self.assertIn('3 posts found', body)
+        self.assertNotIn('data-testid="search-empty"', body)
+        self.assertEqual(self.post_count(body), 0)
+        newer, older = self.page_links(body)
+        self.assertEqual(parse_qs(urlsplit(newer).query)['page'], ['1'])
+        self.assertEqual(older, '#')
+        self.assertIn('3 posts found', self.get('?q=post&page=99999999999'))
+
+    def test_html_is_escaped(self):
+        with self.app.app_context():
+            db.session.add(User(username='<i>sam</i>',
+                                email='sam@example.com'))
+            db.session.commit()
+        self.add_post('<i>sam</i>', '<b>bold</b> hello')
+        body = self.get('?q=hello')
+        self.assertIn('1 posts found', body)
+        self.assertIn('&lt;b&gt;bold&lt;/b&gt; hello', body)
+        self.assertNotIn('<b>bold</b>', body)
+        self.assertIn('&lt;i&gt;sam&lt;/i&gt;', body)
+        self.assertNotIn('<i>sam</i>', body)
+        body = self.get('?q=%22%3E%3Cscript%3Ealert(1)%3C/script%3E')
+        self.assertNotIn('<script>alert(1)</script>', body)
+        self.assertIn('0 posts found', body)
+
+    def test_elasticsearch_is_retired(self):
+        class LeftoverConfig(SearchRouteTestConfig):
+            ELASTICSEARCH_URL = 'http://localhost:1'
+
+        app = create_app(LeftoverConfig)
+        self.assertFalse(hasattr(app, 'elasticsearch'))
+        with app.app_context():
+            db.create_all()
+            user = User(username='ann', email='ann@example.com')
+            db.session.add(user)
+            db.session.add(Post(body='still searchable', author=user))
+            db.session.commit()
+            criteria = parse_search_args({'q': 'searchable'})
+            posts = db.session.scalars(search_query(criteria, user)).all()
+            self.assertEqual([post.body for post in posts],
+                             ['still searchable'])
+            db.session.remove()
+            db.drop_all()
 
 
 class SearchApiCase(unittest.TestCase):

@@ -8,9 +8,10 @@ import sqlalchemy as sa
 from langdetect import detect, LangDetectException
 from app import db
 from app.main.forms import EditProfileForm, EmptyForm, PostForm, SearchForm, \
-    MessageForm, EventForm
+    MessageForm, EventForm, PostSearchForm
 from app.models import User, Post, Message, Notification, Event, Rsvp, \
     PastEventError, going_counts, RSVP_GOING, RSVP_NOT_GOING
+from app.post_search import SearchError, parse_search_args, search_query
 from app.translate import translate
 from app.main import bp
 
@@ -169,17 +170,40 @@ def translate_text():
 @bp.route('/search')
 @login_required
 def search():
-    if not g.search_form.validate():
-        return redirect(url_for('main.explore'))
-    page = request.args.get('page', 1, type=int)
-    posts, total = Post.search(g.search_form.q.data, page,
-                               current_app.config['POSTS_PER_PAGE'])
-    next_url = url_for('main.search', q=g.search_form.q.data, page=page + 1) \
-        if total > page * current_app.config['POSTS_PER_PAGE'] else None
-    prev_url = url_for('main.search', q=g.search_form.q.data, page=page - 1) \
-        if page > 1 else None
-    return render_template('search.html', title=_('Search'), posts=posts,
-                           next_url=next_url, prev_url=prev_url)
+    form = PostSearchForm()
+    if not request.args:
+        return render_template('search.html', title=_('Search'), form=form)
+    try:
+        criteria = parse_search_args(request.args)
+    except SearchError as error:
+        form[error.field].errors = [error.message]
+        return render_template('search.html', title=_('Search'), form=form)
+    posts = db.paginate(search_query(criteria, current_user),
+                        page=criteria.page,
+                        per_page=current_app.config['POSTS_PER_PAGE'],
+                        error_out=False)
+    next_url = search_url(criteria, posts.next_num) \
+        if posts.has_next else None
+    last_page = max(posts.pages, 1)
+    prev_url = search_url(criteria, min(criteria.page - 1, last_page)) \
+        if posts.has_prev else None
+    return render_template('search.html', title=_('Search'), form=form,
+                           searched=True, total=posts.total,
+                           posts=posts.items, next_url=next_url,
+                           prev_url=prev_url)
+
+
+def search_url(criteria, page):
+    params = {'q': criteria.q, 'page': page}
+    if criteria.author:
+        params['author'] = criteria.author
+    if criteria.date_from:
+        params['from'] = criteria.date_from.isoformat()
+    if criteria.date_to:
+        params['to'] = criteria.date_to.isoformat()
+    if criteria.followed:
+        params['followed'] = '1'
+    return url_for('main.search', **params)
 
 
 @bp.route('/send_message/<recipient>', methods=['GET', 'POST'])

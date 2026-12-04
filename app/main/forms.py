@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from flask import request
 from flask_wtf import FlaskForm
-from wtforms import StringField, SubmitField, TextAreaField, \
+from wtforms import BooleanField, StringField, SubmitField, TextAreaField, \
     DateTimeLocalField
 from wtforms.validators import ValidationError, DataRequired, InputRequired, \
     Length, Optional
@@ -48,6 +48,31 @@ class SearchForm(FlaskForm):
         if 'meta' not in kwargs:
             kwargs['meta'] = {'csrf': False}
         super(SearchForm, self).__init__(*args, **kwargs)
+
+
+class PostSearchForm(FlaskForm):
+    """The search page's filters, read from the query string so a result
+    URL can be shared. Field names are the query parameters; the ids are
+    prefixed so they never collide with the top-bar box (id ``q``). Nothing
+    is validated here: parse_search_args owns the rules and the messages."""
+    q = StringField(_l('Keywords'), id='search-q')
+    author = StringField(_l('Author username'), id='search-author')
+    to = StringField(_l('To date'), id='search-to')
+    followed = BooleanField(_l('Only people I follow'), id='search-followed',
+                            render_kw={'value': '1'})
+
+    def __init__(self, *args, **kwargs):
+        if 'formdata' not in kwargs:
+            kwargs['formdata'] = request.args
+        if 'meta' not in kwargs:
+            kwargs['meta'] = {'csrf': False}
+        super().__init__(*args, **kwargs)
+        # Only followed=1 turns the filter on, as in the search core.
+        self.followed.data = (self.followed.raw_data or [''])[0] == '1'
+
+
+# "from" is a keyword, so this field cannot be declared in the class body.
+setattr(PostSearchForm, 'from', StringField(_l('From date'), id='search-from'))
 
 
 class MessageForm(FlaskForm):
