@@ -1,0 +1,416 @@
+{
+  "_about": "Community Events (MM-1). One scenario per stage of the journey: open Events from the nav (MM-5), anonymous visitor is sent to the login page (MM-5), create an event (MM-4 storage + MM-5 page), see another member's upcoming events with the author linked and past ones hidden, Delete shows only on your own events and another member's event cannot be deleted, delete your own event. Persistence is read back by a fresh GET /events in the browser: the app is server-rendered and has no JSON endpoint for events, and an api step can only capture from JSON. Not covered, on purpose: (1) the empty state (AC-5): the list is shared by every member and QA_SEED_CMD must make other members' upcoming events for the scenarios above, so 'No upcoming events yet.' can never be on screen in this run, and a text_present for it would be rejected anyway (no run marker). (2) soonest-first order is checked only through the delete scenario: the suite language has no positional assertion, but Delete renders only on the member's own events, so the first Delete button must belong to the soonest own event.",
+  "_note": "QA_SEED_CMD must print these keys (read as {{secret:QA_SEED_<KEY>}}). Another member = a qa+ user other than $QA_LOGIN_EMAIL. event_id: id of an upcoming event by another member. event_title: its title. event_location, event_description: its location and description. event_author: that member's username. past_event_title: title of a past event (starts_at before now) by the same member. own_event_title: title of an upcoming event authored by the $QA_LOGIN_EMAIL user, and it must be the soonest upcoming event of that user (and of the whole page: if QA_SEED_CMD runs more than once, each call's own events must start before every earlier call's). own_later_event_title, own_later_event_id: title and id of a second upcoming event by the $QA_LOGIN_EMAIL user that starts after own_event_title and before 2099 (the scenario that creates an event files one in 2099). Keep the seeded upcoming events few: the page paginates at POSTS_PER_PAGE (25) and these must all be on the first page. Every printed string must be unique on the page and none may be a substring of another (the locators match text by substring). The scenario 'A member sees Delete only on their own events' reads the Delete button's test id delete-event-<id> from MM-5's events.html; the contract names only event-<id>.",
+  "schema_version": "1.1.0",
+  "run_id": "mm-1-community-events",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "_note": "parallelism 1: the scenarios share one run and one QA database, and the Events list is shared by every user, so they run one after another.",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "mm-1-community-events",
+    "email": "qa+mm-1-community-events@gomu.ai",
+    "tag": "QA RUN mm-1-community-events"
+  },
+  "scenarios": [
+    {
+      "name": "A signed-in member opens the Events page from the top navigation",
+      "tags": ["MM-5", "AC-1", "AC-1.1", "AC-1.2"],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the home page signed in",
+          "url": "/"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Events link is in the top navigation when signed in",
+          "expected": { "kind": "visible", "target": { "by": "role", "role": "link", "name": "Events", "exact": true } }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the Events link in the top navigation",
+          "target": { "by": "role", "role": "link", "name": "Events", "exact": true }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the browser is on the Events route",
+          "expected": { "kind": "url_contains", "url": "/events" }
+        },
+        {
+          "_note": "The create form's date field proves this is the Events page and not the login page the app would bounce an unauthenticated request to.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Events page shows the create form",
+          "expected": { "kind": "visible", "target": { "by": "label", "name": "Date and time (UTC)" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Events page shows the upcoming events section below the form",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "Upcoming events", "nth": 0 } }
+        },
+        {
+          "_note": "An unauthenticated GET /events answers 302 (see the anonymous scenario), so a 200 here is the server accepting the session for the Events route.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Events page to the signed-in session, not a redirect to the login page",
+          "method": "GET",
+          "api_path": "/events",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "An anonymous visitor who opens the Events page is sent to the login page",
+      "tags": ["MM-5", "AC-2"],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page without being signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the visitor landed on the login page",
+          "expected": { "kind": "url_contains", "url": "/auth/login" }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the login page is showing its heading",
+          "expected": { "kind": "visible", "target": { "by": "role", "role": "heading", "name": "Sign In" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the login form asks for a username",
+          "expected": { "kind": "visible", "target": { "by": "label", "name": "Username" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Events create form is not shown to a visitor who is not signed in",
+          "expected": { "kind": "hidden", "target": { "by": "label", "name": "Date and time (UTC)" } }
+        },
+        {
+          "_note": "The browser followed the redirect; this call does not, so a 302 is the server's own answer to an unauthenticated GET /events.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server redirects an unauthenticated request for the Events page",
+          "method": "GET",
+          "api_path": "/events",
+          "status": 302
+        }
+      ]
+    },
+    {
+      "name": "A member creates an event and sees it listed with a confirmation",
+      "tags": ["MM-4", "MM-5", "AC-3"],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the title, tagged with our run so it is owned data",
+          "target": { "by": "label", "name": "Title" },
+          "value": "QA event {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter a date and time far in the future",
+          "target": { "by": "label", "name": "Date and time (UTC)" },
+          "value": "2099-06-15T18:30"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the optional description",
+          "target": { "by": "label", "name": "Description" },
+          "value": "Bring a laptop {{run_id}}"
+        },
+        {
+          "_note": "The location is filled last so Enter in it submits the form, whatever the submit button is labelled.",
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the location",
+          "target": { "by": "label", "name": "Location" },
+          "value": "QA hall {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the form with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the app confirms the event was created",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "Your event has been created." } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the new event is listed under its title",
+          "expected": { "kind": "text_present", "text": "QA event {{run_id}}" }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the listed event shows the date as typed",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "2099-06-15 18:30", "nth": 0 } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the listed event shows its location",
+          "expected": { "kind": "text_present", "text": "QA hall {{run_id}}" }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "load the Events page again so the list comes fresh from the server",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the server stored the event: it is still listed after a fresh load",
+          "expected": { "kind": "text_present", "text": "QA event {{run_id}}" }
+        },
+        {
+          "_note": "The app is server-rendered: it has no JSON read for events, so the stored event itself is read back by the fresh browser load above. This call only confirms the list route answers 200 for the session after the write.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server still renders the Events list for the member after the event was stored",
+          "method": "GET",
+          "api_path": "/events",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member sees another member's upcoming event with its author linked, and no past events",
+      "tags": ["MM-4", "MM-5", "AC-4", "AC-4.2", "AC-4.3"],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the other member's upcoming event is listed under its title",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "{{secret:QA_SEED_EVENT_TITLE}}" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the event shows its location",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "{{secret:QA_SEED_EVENT_LOCATION}}" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the event shows its description",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "{{secret:QA_SEED_EVENT_DESCRIPTION}}" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the same member's past event is not listed",
+          "expected": { "kind": "hidden", "target": { "by": "text", "name": "{{secret:QA_SEED_PAST_EVENT_TITLE}}" } }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click the author's username on the event",
+          "target": { "by": "role", "role": "link", "name": "{{secret:QA_SEED_EVENT_AUTHOR}}", "nth": 0 }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the username links to the author's profile",
+          "expected": { "kind": "url_contains", "url": "/user/{{secret:QA_SEED_EVENT_AUTHOR}}" }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile page opens for that member",
+          "expected": { "kind": "visible", "target": { "by": "role", "role": "heading", "name": "{{secret:QA_SEED_EVENT_AUTHOR}}" } }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server holds the profile the author link points to",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_EVENT_AUTHOR}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member sees Delete only on their own events and cannot delete another member's event",
+      "tags": ["MM-4", "MM-5", "AC-6", "AC-6.1", "AC-6.2"],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "another member's upcoming event is listed",
+          "expected": { "kind": "visible", "target": { "by": "testid", "name": "event-{{secret:QA_SEED_EVENT_ID}}" } }
+        },
+        {
+          "_note": "The positive control for the hidden check below: the Delete test id exists and renders on the member's own event, so its absence on the other member's event means something.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's own event has a Delete button",
+          "expected": { "kind": "visible", "target": { "by": "testid", "name": "delete-event-{{secret:QA_SEED_OWN_LATER_EVENT_ID}}" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the other member's event has no Delete button",
+          "expected": { "kind": "hidden", "target": { "by": "testid", "name": "delete-event-{{secret:QA_SEED_EVENT_ID}}" } }
+        },
+        {
+          "_note": "The delete route answers a non-author with 403 before it looks at the form (MM-5's delete_event). Origin is added by the runner, as a browser would.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server refuses a request to delete the other member's event",
+          "method": "POST",
+          "api_path": "/events/{{secret:QA_SEED_EVENT_ID}}/delete",
+          "status": 403
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "load the Events page again so the list comes fresh from the server",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the server kept the event: it is still listed after the refused delete",
+          "expected": { "kind": "visible", "target": { "by": "testid", "name": "event-{{secret:QA_SEED_EVENT_ID}}" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the browser is still on the Events page after the refused delete",
+          "expected": { "kind": "url_contains", "url": "/events" }
+        }
+      ]
+    },
+    {
+      "name": "The author deletes their first-listed event and only that event is gone",
+      "tags": ["MM-4", "MM-5", "AC-4", "AC-4.1", "AC-6", "AC-6.1"],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Events page signed in",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's soonest own event is listed",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "{{secret:QA_SEED_OWN_EVENT_TITLE}}" } }
+        },
+        {
+          "_note": "Delete buttons render only on the member's own events and the list is soonest first, so the first one belongs to the soonest own event (QA_SEED_CMD makes that the seeded own_event_title). If the list were not soonest first, this would delete the later event and the checks below would fail.",
+          "kind": "action",
+          "op": "click",
+          "intent": "click the first Delete button on the page",
+          "target": { "by": "role", "role": "button", "name": "Delete", "nth": 0 }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the app confirms the event was deleted",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "Your event has been deleted." } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the delete sent the browser back to the Events page",
+          "expected": { "kind": "url_contains", "url": "/events" }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the soonest own event is gone from the list",
+          "expected": { "kind": "hidden", "target": { "by": "text", "name": "{{secret:QA_SEED_OWN_EVENT_TITLE}}" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's later own event is still listed",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "{{secret:QA_SEED_OWN_LATER_EVENT_TITLE}}" } }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "load the Events page again so the list comes fresh from the server",
+          "url": "/events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the fresh page has loaded with the create form",
+          "expected": { "kind": "visible", "target": { "by": "label", "name": "Date and time (UTC)" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the server deleted the event: it is still gone after a fresh load",
+          "expected": { "kind": "hidden", "target": { "by": "text", "name": "{{secret:QA_SEED_OWN_EVENT_TITLE}}" } }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the server kept the later event: it is still listed after a fresh load",
+          "expected": { "kind": "visible", "target": { "by": "text", "name": "{{secret:QA_SEED_OWN_LATER_EVENT_TITLE}}" } }
+        },
+        {
+          "_note": "No JSON read for events exists; the deleted and the kept event are read back by the fresh browser load above. This call confirms the list route answers 200 for the session after the delete.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server still renders the Events list for the member after the delete",
+          "method": "GET",
+          "api_path": "/events",
+          "status": 200
+        }
+      ]
+    }
+  ]
+}
