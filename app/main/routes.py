@@ -1,14 +1,14 @@
 from datetime import datetime, timezone
 from flask import render_template, flash, redirect, url_for, request, g, \
-    current_app
+    current_app, abort
 from flask_login import current_user, login_required
 from flask_babel import _, get_locale
 import sqlalchemy as sa
 from langdetect import detect, LangDetectException
 from app import db
 from app.main.forms import EditProfileForm, EmptyForm, PostForm, SearchForm, \
-    MessageForm
-from app.models import User, Post, Message, Notification
+    MessageForm, EventForm
+from app.models import User, Post, Message, Notification, Event
 from app.translate import translate
 from app.main import bp
 
@@ -239,3 +239,46 @@ def notifications():
         'data': n.get_data(),
         'timestamp': n.timestamp
     } for n in notifications]
+
+
+@bp.route('/events', methods=['GET', 'POST'])
+@login_required
+def events():
+    form = EventForm()
+    if form.validate_on_submit():
+        description = (form.description.data or '').strip()
+        event = Event(title=form.title.data, starts_at=form.starts_at.data,
+                      location=form.location.data,
+                      description=description or None, author=current_user)
+        db.session.add(event)
+        db.session.commit()
+        flash(_('Your event has been created.'))
+        return redirect(url_for('main.events'))
+    page = request.args.get('page', 1, type=int)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    query = sa.select(Event).where(Event.starts_at > now).order_by(
+        Event.starts_at.asc(), Event.id.asc())
+    upcoming = db.paginate(query, page=page,
+                           per_page=current_app.config['POSTS_PER_PAGE'],
+                           error_out=False)
+    next_url = url_for('main.events', page=upcoming.next_num) \
+        if upcoming.has_next else None
+    prev_url = url_for('main.events', page=upcoming.prev_num) \
+        if upcoming.has_prev else None
+    return render_template('events.html', title=_('Events'), form=form,
+                           delete_form=EmptyForm(), events=upcoming.items,
+                           next_url=next_url, prev_url=prev_url)
+
+
+@bp.route('/events/<int:id>/delete', methods=['POST'])
+@login_required
+def delete_event(id):
+    event = db.first_or_404(sa.select(Event).where(Event.id == id))
+    if event.user_id != current_user.id:
+        abort(403)
+    form = EmptyForm()
+    if form.validate_on_submit():
+        db.session.delete(event)
+        db.session.commit()
+        flash(_('Your event has been deleted.'))
+    return redirect(url_for('main.events'))

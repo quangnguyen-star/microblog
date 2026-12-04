@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "bootstrap_wtf.html" as wtf %}
+
+{% block content %}
+    <h1>{{ _('Events') }}</h1>
+    {{ wtf.quick_form(form) }}
+    <h2 class="mt-4" id="upcoming-events-heading">{{ _('Upcoming events') }}</h2>
+    {% if events %}
+    <ul class="list-group mb-3" aria-labelledby="upcoming-events-heading">
+        {% for event in events %}
+        <li class="list-group-item" data-testid="event-{{ event.id }}">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <h3 class="h5 mb-1" id="event-title-{{ event.id }}">{{ event.title }}</h3>
+                    <p class="mb-1">
+                        <time datetime="{{ event.starts_at.strftime('%Y-%m-%dT%H:%MZ') }}">{{ event.starts_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>
+                        &middot; {{ event.location }}
+                    </p>
+                    {% if event.description %}
+                    <p class="mb-1 text-break" style="white-space: pre-line;">{{ event.description }}</p>
+                    {% endif %}
+                    <small class="text-muted">
+                        {% set author_link %}
+                            <a href="{{ url_for('main.user', username=event.author.username) }}">{{ event.author.username }}</a>
+                        {% endset %}
+                        {{ _('Posted by %(username)s', username=author_link) }}
+                    </small>
+                </div>
+                {% if event.user_id == current_user.id %}
+                <form action="{{ url_for('main.delete_event', id=event.id) }}" method="post">
+                    {{ delete_form.hidden_tag() }}
+                    <button type="submit" class="btn btn-outline-danger btn-sm"
+                            aria-describedby="event-title-{{ event.id }}"
+                            data-testid="delete-event-{{ event.id }}">{{ _('Delete') }}</button>
+                </form>
+                {% endif %}
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p>{{ _('No upcoming events yet. Create the first one above.') }}</p>
+    {% endif %}
+    {% if prev_url or next_url %}
+    <nav aria-label="Event navigation">
+        <ul class="pagination">
+            <li class="page-item{% if not prev_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ prev_url or '#' }}"{% if not prev_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    <span aria-hidden="true">&larr;</span> {{ _('Newer events') }}
+                </a>
+            </li>
+            <li class="page-item{% if not next_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ next_url or '#' }}"{% if not next_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    {{ _('Older events') }} <span aria-hidden="true">&rarr;</span>
+                </a>
+            </li>
+        </ul>
+    </nav>
+    {% endif %}
+{% endblock %}
