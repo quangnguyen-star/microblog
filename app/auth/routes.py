@@ -5,7 +5,7 @@ from flask_babel import _
 import sqlalchemy as sa
 from app import db
 from app.auth import bp
-from app.auth.forms import LoginForm, RegistrationForm, \
+from app.auth.forms import LoginForm, LogoutForm, RegistrationForm, \
     ResetPasswordRequestForm, ResetPasswordForm
 from app.models import User
 from app.auth.email import send_password_reset_email
@@ -30,9 +30,20 @@ def login():
     return render_template('auth/login.html', title=_('Sign In'), form=form)
 
 
-@bp.route('/logout')
+@bp.app_context_processor
+def inject_logout_form():
+    if current_user.is_authenticated:
+        return {'logout_form': LogoutForm()}
+    return {}
+
+
+@bp.route('/logout', methods=['POST'])
 def logout():
-    logout_user()
+    # POST only: a followed or prefetched link must not sign anyone out.
+    if LogoutForm().validate_on_submit():
+        logout_user()
+    else:
+        flash(_('Could not sign you out. Please try again.'))
     return redirect(url_for('main.index'))
 
 

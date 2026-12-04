@@ -417,5 +417,49 @@ class EventRouteCase(unittest.TestCase):
         self.assertNotIn('data-testid="delete-event-{}"'.format(theirs), body)
 
 
+class LogoutRouteCase(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(EventRouteTestConfig)
+        with self.app.app_context():
+            db.create_all()
+            u = User(username='john', email='john@example.com')
+            u.set_password('cat')
+            db.session.add(u)
+            db.session.commit()
+        self.client = self.app.test_client()
+        response = self.client.post('/auth/login', data={
+            'username': 'john', 'password': 'cat'})
+        self.assertEqual(response.status_code, 302)
+
+    def tearDown(self):
+        with self.app.app_context():
+            db.session.remove()
+            db.drop_all()
+
+    def test_logout_link_is_a_post_form(self):
+        body = self.client.get('/index').get_data(as_text=True)
+        self.assertIn('action="/auth/logout" method="post"', body)
+        self.assertNotIn('href="/auth/logout"', body)
+
+    def test_get_does_not_sign_out(self):
+        response = self.client.get('/auth/logout')
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(self.client.get('/index').status_code, 200)
+
+    def test_post_signs_out(self):
+        response = self.client.post('/auth/logout')
+        self.assertEqual(response.status_code, 302)
+        response = self.client.get('/index')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(urlsplit(response.headers['Location']).path,
+                         '/auth/login')
+
+    def test_post_without_csrf_token_does_not_sign_out(self):
+        self.app.config['WTF_CSRF_ENABLED'] = True
+        response = self.client.post('/auth/logout')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.get('/index').status_code, 200)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

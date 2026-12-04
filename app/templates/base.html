@@ -62,7 +62,10 @@
               <a class="nav-link" aria-current="page" href="{{ url_for('main.user', username=current_user.username) }}">{{ _('Profile') }}</a>
             </li>
             <li class="nav-item">
-              <a class="nav-link" aria-current="page" href="{{ url_for('auth.logout') }}">{{ _('Logout') }}</a>
+              <form class="d-inline" action="{{ url_for('auth.logout') }}" method="post">
+                {{ logout_form.hidden_tag() }}
+                <button type="submit" class="nav-link">{{ _('Logout') }}</button>
+              </form>
             </li>
             {% endif %}
           </ul>
