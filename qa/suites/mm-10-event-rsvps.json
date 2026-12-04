@@ -1,6 +1,6 @@
 {
   "_about": "Event RSVPs (MM-10). One scenario per stage of the journey, each starting from its own event that QA_SEED_CMD made: choose Going (and the count goes up), change the answer to Not going, remove the answer, open another member's event page (event, count, attendees linked to profiles), open the event page as its author, and open My RSVPs from the navigation. The app is server-rendered and its RSVP state has no JSON read for a signed-in session, so each result is read back by a fresh page load (the Events page, then the event's own page) instead of an api step. Not covered, on purpose: (1) the JSON API (AC-6): it is token auth only, QA's session user has no password to ask POST /api/tokens for a token with, and a session cookie is refused there; (2) the refusal for a past event (AC-3): the website shows no RSVP control on a past event and the POST needs a CSRF token a suite cannot hold, so there is no screen to drive; (3) the My RSVPs empty state (AC-5.3): the session user is the same in every scenario and answers events in the others, and a text_present for the empty-state text would be rejected anyway (no run marker); (4) soonest-first order on My RSVPs (AC-5.2): the suite language has no positional assertion. Cards: MM-13 built the web pages (AC-1 to AC-5), MM-12 the stored data (AC-7) and MM-14 the JSON API (AC-6, not covered). Each api step is a GET pinned to 200 as the session user: it shows the server still serves the page, and the stored result is the fresh page load before it.",
-  "_note": "QA_SEED_CMD must print these keys (read as {{secret:QA_SEED_<KEY>}}), on top of the ones the Community Events suite reads (attendee_username, quiet_username, login_username, event_title, past_event_title). answer_going_event_id: id of an upcoming event by another member that has no RSVP from the $QA_LOGIN_EMAIL user and exactly 0 going. answer_change_event_id and answer_remove_event_id: ids of upcoming events by another member where the $QA_LOGIN_EMAIL user is going, as are attendee_username and quiet_username (3 going each). detail_event_id, detail_event_title, detail_event_location, detail_event_description, detail_event_when (YYYY-MM-DD HH:MM): an upcoming event by another member that the $QA_LOGIN_EMAIL user, attendee_username and quiet_username are going to (3 going). author_event_id, author_event_title: an upcoming event authored by the $QA_LOGIN_EMAIL user that the same three are going to (3 going), starting before detail_event. event_title (the Community Events key) is an upcoming event the $QA_LOGIN_EMAIL user answered Not going to, and past_event_title a past event the user is going to. No event but answer_going_event_id may show exactly 1 going, so the check for '1 going' finds one element. Keep the seeded upcoming events few: the Events page paginates at 25 and every event the scenarios open from the list must be on the first page. Every printed string must be unique on the page and none may be a substring of another (the locators match text by substring).",
+  "_note": "QA_SEED_CMD must print these keys (read as {{secret:QA_SEED_<KEY>}}), on top of the ones the Community Events suite reads (attendee_username, quiet_username, login_username, event_title, past_event_title). answer_going_event_id: id of an upcoming event by another member that has no RSVP from the $QA_LOGIN_EMAIL user and exactly 0 going. answer_change_event_id and answer_remove_event_id: ids of upcoming events by another member where the $QA_LOGIN_EMAIL user is going, as are attendee_username and quiet_username (3 going each). detail_event_id, detail_event_title, detail_event_location, detail_event_description, detail_event_when (YYYY-MM-DD HH:MM): an upcoming event by another member that the $QA_LOGIN_EMAIL user, attendee_username and quiet_username are going to (3 going). author_event_id, author_event_title: an upcoming event authored by the $QA_LOGIN_EMAIL user that the same three are going to (3 going), starting before detail_event. event_title (the Community Events key) is an upcoming event the $QA_LOGIN_EMAIL user answered Not going to, and past_event_title a past event the user is going to. No event but answer_going_event_id may show exactly 1 going, so the check for '1 going' finds one element. The Events page paginates at 25 and shows the soonest first, and QA seeds once per shard (up to four at once, into one database) plus once at login, so on a full run the upcoming events of all those calls do not fit on one page and the shards that seeded concurrently tie and interleave. A scenario that opens an event from the list is therefore marked runs_alone: QA runs it in a fresh shard after the parallel ones, whose seed places its events ahead of every existing one, so every event it opens from the list is on the first page. The scenarios that open an event by its id or read My RSVPs need no such mark. Every printed string must be unique on the page and none may be a substring of another (the locators match text by substring).",
   "schema_version": "1.1.0",
   "run_id": "mm-10-event-rsvps",
   "config": {
@@ -25,6 +25,7 @@
         "AC-2"
       ],
       "session": true,
+      "runs_alone": true,
       "steps": [
         {
           "kind": "action",
@@ -161,6 +162,7 @@
         "AC-7"
       ],
       "session": true,
+      "runs_alone": true,
       "steps": [
         {
           "kind": "action",
@@ -297,6 +299,7 @@
         "AC-1.4"
       ],
       "session": true,
+      "runs_alone": true,
       "steps": [
         {
           "kind": "action",
@@ -586,6 +589,7 @@
         "AC-4.4"
       ],
       "session": true,
+      "runs_alone": true,
       "steps": [
         {
           "kind": "action",

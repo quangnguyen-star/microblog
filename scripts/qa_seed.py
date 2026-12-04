@@ -19,7 +19,11 @@ upcoming events soonest first and shows Delete only on the signed-in user's
 own, so each call places its upcoming events, the QA user's two first, ahead
 of every upcoming event already in the database. The QA user's soonest event
 is then the first Delete button on the page, and all of them are on the first
-page, even when the seed has already run in this database.
+page, even when the seed has already run in this database. That holds for the
+newest call only: a later call pushes this one down, and calls that run at the
+same moment tie. Page 1 holds 25 events and a full run seeds more than that
+(once at login and once per shard), so a scenario that opens an event from the
+Events list is marked runs_alone and gets a fresh shard seeded after the rest.
 
 The Event RSVPs suite starts each stage from its own event: the organizer's
 events carry the answers that stage starts from (the QA user's own, and the
