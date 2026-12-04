@@ -77,6 +77,9 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
     token: so.Mapped[Optional[str]] = so.mapped_column(
         sa.String(32), index=True, unique=True)
     token_expiration: so.Mapped[Optional[datetime]]
+    avatar_data: so.Mapped[Optional[bytes]] = so.mapped_column(
+        sa.LargeBinary, deferred=True)
+    avatar_updated_at: so.Mapped[Optional[datetime]]
 
     posts: so.WriteOnlyMapped['Post'] = so.relationship(
         back_populates='author')
@@ -107,7 +110,24 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
 
-    def avatar(self, size):
+    @property
+    def has_avatar(self):
+        return self.avatar_updated_at is not None
+
+    def set_avatar(self, png):
+        self.avatar_data = png
+        self.avatar_updated_at = naive_utcnow()
+
+    def clear_avatar(self):
+        self.avatar_data = None
+        self.avatar_updated_at = None
+
+    def avatar(self, size, _external=False):
+        if self.has_avatar:
+            version = int(self.avatar_updated_at.replace(
+                tzinfo=timezone.utc).timestamp())
+            return url_for('main.avatar_image', id=self.id, s=size,
+                           v=version, _external=_external)
         digest = md5(self.email.lower().encode('utf-8')).hexdigest()
         return f'https://www.gravatar.com/avatar/{digest}?d=identicon&s={size}'
 
@@ -221,7 +241,7 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
                 'self': url_for('api.get_user', id=self.id),
                 'followers': url_for('api.get_followers', id=self.id),
                 'following': url_for('api.get_following', id=self.id),
-                'avatar': self.avatar(128)
+                'avatar': self.avatar(128, _external=True)
             }
         }
         if include_email:
