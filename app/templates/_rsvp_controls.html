@@ -1,0 +1,22 @@
+{% if event.is_upcoming() %}
+<form action="{{ url_for('main.rsvp_event', id=event.id) }}" method="post" class="d-flex flex-wrap gap-2">
+    {{ rsvp_form.hidden_tag() }}
+    <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+    <button type="submit" name="status" value="going"
+            class="btn btn-sm {% if my_status == 'going' %}btn-success{% else %}btn-outline-success{% endif %}"
+            aria-pressed="{{ 'true' if my_status == 'going' else 'false' }}"
+            aria-describedby="event-title-{{ event.id }}"
+            data-testid="rsvp-going-{{ event.id }}">{{ _('Going') }}</button>
+    <button type="submit" name="status" value="not_going"
+            class="btn btn-sm {% if my_status == 'not_going' %}btn-secondary{% else %}btn-outline-secondary{% endif %}"
+            aria-pressed="{{ 'true' if my_status == 'not_going' else 'false' }}"
+            aria-describedby="event-title-{{ event.id }}"
+            data-testid="rsvp-not-going-{{ event.id }}">{{ _('Not going') }}</button>
+    {% if my_status %}
+    <button type="submit" name="status" value="remove"
+            class="btn btn-sm btn-link"
+            aria-describedby="event-title-{{ event.id }}"
+            data-testid="rsvp-remove-{{ event.id }}">{{ _('Remove RSVP') }}</button>
+    {% endif %}
+</form>
+{% endif %}

@@ -25,6 +25,13 @@
                         {% endset %}
                         {{ _('Posted by %(username)s', username=author_link) }}
                     </small>
+                    <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                        <span class="badge text-bg-light border" data-testid="going-count-{{ event.id }}">{{ _('%(count)d going', count=going_counts[event.id]) }}</span>
+                        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('main.event_detail', id=event.id) }}"
+                           aria-describedby="event-title-{{ event.id }}">{{ _('Details') }}</a>
+                        {% set my_status = rsvp_statuses.get(event.id) %}
+                        {% include '_rsvp_controls.html' %}
+                    </div>
                 </div>
                 {% if event.user_id == current_user.id %}
                 <form action="{{ url_for('main.delete_event', id=event.id) }}" method="post">

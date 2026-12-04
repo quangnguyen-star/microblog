@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <h1 id="event-title-{{ event.id }}">{{ event.title }}</h1>
+    <p>
+        <time datetime="{{ event.starts_at.strftime('%Y-%m-%dT%H:%MZ') }}">{{ event.starts_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>
+        &middot; {{ event.location }}
+    </p>
+    {% if event.description %}
+    <p class="text-break" style="white-space: pre-line;">{{ event.description }}</p>
+    {% endif %}
+    <p>
+        <small class="text-muted">
+            {% set author_link %}
+                <a href="{{ url_for('main.user', username=event.author.username) }}">{{ event.author.username }}</a>
+            {% endset %}
+            {{ _('Posted by %(username)s', username=author_link) }}
+        </small>
+    </p>
+    <p class="mb-2">
+        <span class="badge text-bg-light border" data-testid="going-count-{{ event.id }}">{{ _('%(count)d going', count=going_count) }}</span>
+    </p>
+    {% if event.is_upcoming() %}
+    <div class="mb-3">
+        {% include '_rsvp_controls.html' %}
+    </div>
+    {% else %}
+    <p class="text-muted">{{ _('This event has already started, so RSVPs are closed.') }}</p>
+    {% endif %}
+    <h2 class="h4 mt-4" id="attendees-heading">{{ _('Who is going') }}</h2>
+    {% if attendees %}
+    <ul class="list-group mb-3" aria-labelledby="attendees-heading">
+        {% for attendee in attendees %}
+        <li class="list-group-item">
+            <a href="{{ url_for('main.user', username=attendee.username) }}">{{ attendee.username }}</a>
+        </li>
+        {% endfor %}
+    </ul>
+    {% elif event.is_upcoming() %}
+    <p>{{ _('Nobody is going yet.') }}</p>
+    {% else %}
+    <p>{{ _('Nobody was going to this event.') }}</p>
+    {% endif %}
+    {% if prev_url or next_url %}
+    <nav aria-label="Attendee navigation">
+        <ul class="pagination">
+            <li class="page-item{% if not prev_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ prev_url or '#' }}"{% if not prev_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    <span aria-hidden="true">&larr;</span> {{ _('Newer attendees') }}
+                </a>
+            </li>
+            <li class="page-item{% if not next_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ next_url or '#' }}"{% if not next_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    {{ _('Older attendees') }} <span aria-hidden="true">&rarr;</span>
+                </a>
+            </li>
+        </ul>
+    </nav>
+    {% endif %}
+    <p><a href="{{ url_for('main.events') }}">{{ _('Back to events') }}</a></p>
+{% endblock %}

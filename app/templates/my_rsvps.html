@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <h1>{{ _('My RSVPs') }}</h1>
+    {% if events %}
+    <ul class="list-group mb-3">
+        {% for event in events %}
+        <li class="list-group-item">
+            <h2 class="h5 mb-1"><a href="{{ url_for('main.event_detail', id=event.id) }}">{{ event.title }}</a></h2>
+            <p class="mb-0">
+                <time datetime="{{ event.starts_at.strftime('%Y-%m-%dT%H:%MZ') }}">{{ event.starts_at.strftime('%Y-%m-%d %H:%M') }} UTC</time>
+                &middot; {{ event.location }}
+            </p>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p>{{ _('You are not going to any upcoming events yet.') }} <a href="{{ url_for('main.events') }}">{{ _('Browse upcoming events') }}</a></p>
+    {% endif %}
+    {% if prev_url or next_url %}
+    <nav aria-label="RSVP navigation">
+        <ul class="pagination">
+            <li class="page-item{% if not prev_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ prev_url or '#' }}"{% if not prev_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    <span aria-hidden="true">&larr;</span> {{ _('Newer events') }}
+                </a>
+            </li>
+            <li class="page-item{% if not next_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ next_url or '#' }}"{% if not next_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    {{ _('Older events') }} <span aria-hidden="true">&rarr;</span>
+                </a>
+            </li>
+        </ul>
+    </nav>
+    {% endif %}
+{% endblock %}
