@@ -1,10 +1,13 @@
 import sqlalchemy as sa
 from flask import request, url_for, abort
+from werkzeug.exceptions import RequestEntityTooLarge
 from app import db
+from app.avatars import (AVATAR_MAX_BYTES, MSG_TOO_LARGE, AvatarError,
+                         process_avatar)
 from app.models import User
 from app.api import bp
 from app.api.auth import token_auth
-from app.api.errors import bad_request
+from app.api.errors import bad_request, error_response
 
 
 @bp.route('/users/<int:id>', methods=['GET'])
@@ -79,3 +82,36 @@ def update_user(id):
     user.from_dict(data, new_user=False)
     db.session.commit()
     return user.to_dict()
+
+
+@bp.route('/users/<int:id>/avatar', methods=['PUT'])
+@token_auth.login_required
+def put_avatar(id):
+    if token_auth.current_user().id != id:
+        abort(403)
+    user = db.get_or_404(User, id)
+    try:
+        upload = request.files.get('avatar')
+    except RequestEntityTooLarge:
+        return error_response(413, MSG_TOO_LARGE)
+    if upload is None:
+        return bad_request('must include an avatar file')
+    try:
+        png = process_avatar(upload.read(AVATAR_MAX_BYTES + 1))
+    except AvatarError as e:
+        return error_response(413 if e.message == MSG_TOO_LARGE else 400,
+                              e.message)
+    user.set_avatar(png)
+    db.session.commit()
+    return user.to_dict()
+
+
+@bp.route('/users/<int:id>/avatar', methods=['DELETE'])
+@token_auth.login_required
+def delete_avatar(id):
+    if token_auth.current_user().id != id:
+        abort(403)
+    user = db.get_or_404(User, id)
+    user.clear_avatar()
+    db.session.commit()
+    return '', 204
