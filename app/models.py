@@ -127,6 +127,8 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
     notifications: so.WriteOnlyMapped['Notification'] = so.relationship(
         back_populates='user')
     tasks: so.WriteOnlyMapped['Task'] = so.relationship(back_populates='user')
+    events: so.WriteOnlyMapped['Event'] = so.relationship(
+        back_populates='author')
 
     def __repr__(self):
         return '<User {}>'.format(self.username)
@@ -354,3 +356,18 @@ class Task(db.Model):
     def get_progress(self):
         job = self.get_rq_job()
         return job.meta.get('progress', 0) if job is not None else 100
+
+
+class Event(db.Model):
+    id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    title: so.Mapped[str] = so.mapped_column(sa.String(120))
+    starts_at: so.Mapped[datetime] = so.mapped_column(index=True)
+    location: so.Mapped[str] = so.mapped_column(sa.String(200))
+    description: so.Mapped[Optional[str]] = so.mapped_column(sa.String(500))
+    user_id: so.Mapped[int] = so.mapped_column(sa.ForeignKey(User.id),
+                                               index=True)
+
+    author: so.Mapped[User] = so.relationship(back_populates='events')
+
+    def __repr__(self):
+        return '<Event {}>'.format(self.title)

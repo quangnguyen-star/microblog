@@ -2,7 +2,7 @@
 from datetime import datetime, timezone, timedelta
 import unittest
 from app import create_app, db
-from app.models import User, Post
+from app.models import User, Post, Event
 from config import Config
 
 
@@ -100,6 +100,73 @@ class UserModelCase(unittest.TestCase):
         self.assertEqual(f2, [p2, p3])
         self.assertEqual(f3, [p3, p4])
         self.assertEqual(f4, [p4])
+
+
+class EventModelCase(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(TestConfig)
+        self.app_context = self.app.app_context()
+        self.app_context.push()
+        db.create_all()
+
+    def tearDown(self):
+        db.session.remove()
+        db.drop_all()
+        self.app_context.pop()
+
+    def test_event_table_columns(self):
+        table = db.metadata.tables['event']
+        self.assertEqual(
+            set(table.columns.keys()),
+            {'id', 'title', 'starts_at', 'location', 'description',
+             'user_id'})
+        for name in ['id', 'title', 'starts_at', 'location', 'user_id']:
+            self.assertFalse(table.columns[name].nullable, name)
+        self.assertTrue(table.columns['description'].nullable)
+        self.assertEqual(table.columns['title'].type.length, 120)
+        self.assertEqual(table.columns['location'].type.length, 200)
+        self.assertEqual(table.columns['description'].type.length, 500)
+        indexed = {col.name for index in table.indexes
+                   for col in index.columns}
+        self.assertEqual(indexed, {'starts_at', 'user_id'})
+
+    def test_event_round_trip(self):
+        u = User(username='john', email='john@example.com')
+        starts_at = datetime(2030, 5, 17, 18, 30)
+        e = Event(title='Meetup', starts_at=starts_at, location='Town Hall',
+                  description='Bring a friend', author=u)
+        db.session.add_all([u, e])
+        db.session.commit()
+        db.session.expire_all()
+
+        events = db.session.scalars(u.events.select()).all()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].title, 'Meetup')
+        self.assertEqual(events[0].starts_at, starts_at)
+        self.assertEqual(events[0].location, 'Town Hall')
+        self.assertEqual(events[0].description, 'Bring a friend')
+        self.assertEqual(events[0].user_id, u.id)
+        self.assertEqual(events[0].author.username, 'john')
+
+    def test_event_description_is_optional(self):
+        u = User(username='susan', email='susan@example.com')
+        e = Event(title='Walk', starts_at=datetime(2030, 6, 1, 9, 0),
+                  location='Park', author=u)
+        db.session.add_all([u, e])
+        db.session.commit()
+        self.assertIsNone(db.session.get(Event, e.id).description)
+
+    def test_events_belong_to_their_author(self):
+        u1 = User(username='john', email='john@example.com')
+        u2 = User(username='susan', email='susan@example.com')
+        e1 = Event(title='One', starts_at=datetime(2030, 1, 1, 12, 0),
+                   location='A', author=u1)
+        e2 = Event(title='Two', starts_at=datetime(2030, 1, 2, 12, 0),
+                   location='B', author=u2)
+        db.session.add_all([u1, u2, e1, e2])
+        db.session.commit()
+        self.assertEqual(db.session.scalars(u1.events.select()).all(), [e1])
+        self.assertEqual(db.session.scalars(u2.events.select()).all(), [e2])
 
 
 if __name__ == '__main__':
