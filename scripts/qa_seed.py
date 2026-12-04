@@ -26,6 +26,14 @@ events carry the answers that stage starts from (the QA user's own, and the
 attendee's and the quiet user's), and the QA user has an event of its own
 with two attendees. The answers are written only when the app has an Rsvp
 model, so the seed also runs on an app without that feature.
+
+The Advanced post search suite starts from posts the QA user can find by words
+no other call shares: a search word made from the per-call nonce, in posts
+dated on fixed days of March 2024 (a date filter is then the same on every
+run), and a second word shared by 26 posts of the attendee, one more than a
+page. The QA user follows the attendee and not the organizer, and has a post
+of its own among the matches, so the followed filter has something to keep
+and something to drop.
 """
 import contextlib
 import json
@@ -88,6 +96,11 @@ def main(args):
                       author=user)
         db.session.add(event)
         return event
+
+    def new_dated_post(user, body, when):
+        post = Post(body=body, author=user, timestamp=when)
+        db.session.add(post)
+        return post
 
     answers = []
 
@@ -160,6 +173,44 @@ def main(args):
             db.session.add_all(
                 Rsvp(event_id=event.id, user_id=user.id, status=status)
                 for event, user, status in answers)
+
+        # Every body holds the search word, so a search for it finds this
+        # call's posts and no other call's. The "coffee morning" ones differ
+        # in word order and case on purpose. Bodies stay under 140 characters.
+        word = f'qs{nonce}'
+
+        def march(date, hour):
+            return datetime(2024, 3, date, hour)
+
+        search_bodies = {
+            'attendee_early': f'Coffee morning {word} alpha',
+            'attendee_late': f'MORNING coffee {word} bravo',
+            'organizer_early': f'Coffee morning {word} foxtrot',
+            'organizer_late': f'Coffee morning {word} charlie',
+            'own': f'Coffee morning {word} delta',
+            'unmatched': f'Evening tea {word} echo',
+        }
+        new_dated_post(attendee, search_bodies['attendee_early'],
+                       march(5, 10))
+        new_dated_post(attendee, search_bodies['attendee_late'],
+                       march(15, 18))
+        new_dated_post(organizer, search_bodies['organizer_early'],
+                       march(10, 9))
+        new_dated_post(organizer, search_bodies['organizer_late'],
+                       march(25, 10))
+        new_dated_post(login_user, search_bodies['own'], march(20, 10))
+        new_dated_post(attendee, search_bodies['unmatched'], march(12, 10))
+
+        # A page holds 25 posts: 26 of them put the oldest alone on page 2.
+        page_word = f'pg{nonce}'
+        paged_bodies = [f'{page_word} entry {number:02d}'
+                        for number in range(1, 27)]
+        for number, body in enumerate(paged_bodies, start=1):
+            new_dated_post(attendee, body,
+                           datetime(2024, 4, 1) + timedelta(minutes=number))
+
+        db.session.flush()
+        login_user.follow(attendee)
         db.session.commit()
 
         out = {
@@ -196,6 +247,16 @@ def main(args):
                 '%Y-%m-%d %H:%M'),
             'author_event_id': author_event.id,
             'author_event_title': author_event.title,
+            'search_word': word,
+            'search_attendee_early_body': search_bodies['attendee_early'],
+            'search_attendee_late_body': search_bodies['attendee_late'],
+            'search_organizer_early_body': search_bodies['organizer_early'],
+            'search_organizer_late_body': search_bodies['organizer_late'],
+            'search_own_body': search_bodies['own'],
+            'search_unmatched_body': search_bodies['unmatched'],
+            'page_word': page_word,
+            'page_newest_body': paged_bodies[-1],
+            'page_oldest_body': paged_bodies[0],
         }
         sys.stdout.write(json.dumps(out) + '\n')
 

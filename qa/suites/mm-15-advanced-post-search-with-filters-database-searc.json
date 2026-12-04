@@ -1,0 +1,1078 @@
+{
+  "_about": "Advanced post search with filters (MM-15). One scenario per stage of the journey, all signed in as the QA user and all read-only, each from posts QA_SEED_CMD made: open Search from the navigation and see the form (MM-18, AC-1); search by keywords for the posts holding every word, in any order and case, with the count (AC-2, AC-4, AC-8: the QA app has no Elasticsearch service, so a search that answers needs none); narrow to one author (AC-3.1); limit to a date range with the from and to days both included (AC-3.2, AC-3.3); tick only people I follow (AC-3.4); an empty result shows the empty state (AC-4); page through 26 results with Older posts, the author filter kept in the link (AC-5); search from the top bar box (AC-7); and the rest of the navigation still opens (AC-10). Cards: MM-17 built the search core, MM-18 the web page and the nav link, MM-19 the token API. The app is server-rendered, so each result is read off the screen after a fresh load of the search, and the api step is a GET pinned to 200 as the session user on the same search. Not covered, on purpose: (1) the token API (AC-9, MM-19): QA gives a run no way to hold a token, and a scenario may not send an Authorization header or ask POST /api/tokens for one; (2) the form errors (AC-6) and the API refusals (AC-9.1, AC-9.2): refusals, outside the happy path this suite is asked for; (3) newest-first order (AC-2): the suite language has no positional assertion; (4) a text_present for the count or the empty state, which would be rejected (no run marker), so the count is a visible text and the empty state a test id.",
+  "_note": "QA_SEED_CMD must print these keys, on top of attendee_username and login_username the other suites read (read as {{secret:QA_SEED_<KEY>}}). search_word: a word held by exactly six posts and by no other call's. Five of them hold 'morning' and 'coffee' too: search_attendee_early_body (2024-03-05, attendee), search_attendee_late_body (2024-03-15 18:00, attendee, 'MORNING coffee'), search_organizer_early_body (2024-03-10 09:00, organizer), search_own_body (2024-03-20, the $QA_LOGIN_EMAIL user) and search_organizer_late_body (2024-03-25, organizer); search_unmatched_body (2024-03-12, attendee) holds the word but not 'coffee' or 'morning'. The QA user follows the attendee and not the organizer. page_word: a word held by 26 posts of the attendee only; page_newest_body and page_oldest_body are the newest and the oldest of them, so with 25 to a page the oldest is alone on page 2. Every body is unique on the page and none is a substring of another (the locators match text by substring).",
+  "schema_version": "1.1.0",
+  "run_id": "mm-15-post-search",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "_note": "parallelism 1: the scenarios share one run and one QA database, and the seeded posts are shared by every scenario.",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "mm-15-post-search",
+    "email": "qa+mm-15-post-search@gomu.ai",
+    "tag": "QA RUN mm-15-post-search"
+  },
+  "scenarios": [
+    {
+      "name": "A member opens the Search page from the navigation and sees the search form",
+      "tags": [
+        "MM-18",
+        "AC-1"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home signed in",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the navigation has a Search link",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "Search",
+              "exact": true,
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "open Search from the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Search",
+            "exact": true,
+            "nth": 0
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link led to the search page, not the login page or an error",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/search"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search form is on the page",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-form"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the keywords field is on the form",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-q"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author username field is on the form",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-author"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the from date field is on the form",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-from"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the to date field is on the form",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-to"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the only-people-I-follow checkbox is on the form",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-followed"
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the search page to the signed-in session",
+          "method": "GET",
+          "api_path": "/search",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member searches by keywords and gets the posts holding every word, in any order and any case, with the count",
+      "tags": [
+        "MM-18",
+        "MM-17",
+        "AC-2",
+        "AC-4",
+        "AC-8"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Search page",
+          "url": "/search"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the words in a different order than the posts hold them",
+          "target": {
+            "by": "testid",
+            "name": "search-q"
+          },
+          "value": "morning coffee {{secret:QA_SEED_SEARCH_WORD}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search went to the server as a query",
+          "expected": {
+            "kind": "url_contains",
+            "url": "q=morning"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a post with the words in another order is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_EARLY_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a post with the words in capitals is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_LATE_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a post holding only one of the words is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_UNMATCHED_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the results show a count",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-count"
+            }
+          }
+        },
+        {
+          "_note": "Last of the checks, so a different count wording fails only this one. The count line is the contract's 'N posts found'.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "five posts matched",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "5 posts found",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same search for the session",
+          "method": "GET",
+          "api_path": "/search?q=morning+coffee+{{secret:QA_SEED_SEARCH_WORD}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member narrows a search to one author and only that author's posts remain",
+      "tags": [
+        "MM-18",
+        "MM-17",
+        "AC-3",
+        "AC-3.1"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Search page",
+          "url": "/search"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the keywords",
+          "target": {
+            "by": "testid",
+            "name": "search-q"
+          },
+          "value": "morning coffee {{secret:QA_SEED_SEARCH_WORD}}"
+        },
+        {
+          "_note": "The author is filled last so Enter in it submits the form, whatever the submit button is labelled.",
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the author's username",
+          "target": {
+            "by": "testid",
+            "name": "search-author"
+          },
+          "value": "{{secret:QA_SEED_ATTENDEE_USERNAME}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author went to the server as a filter",
+          "expected": {
+            "kind": "url_contains",
+            "url": "author={{secret:QA_SEED_ATTENDEE_USERNAME}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author's earlier matching post is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_EARLY_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author's later matching post is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_LATE_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "another member's matching post is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ORGANIZER_LATE_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's own matching post is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_OWN_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "two posts matched",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "2 posts found",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same filtered search for the session",
+          "method": "GET",
+          "api_path": "/search?q=morning+coffee+{{secret:QA_SEED_SEARCH_WORD}}&author={{secret:QA_SEED_ATTENDEE_USERNAME}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member limits a search to a date range and posts older or newer than it are hidden, those on its first and last day shown",
+      "tags": [
+        "MM-18",
+        "MM-17",
+        "AC-3",
+        "AC-3.2",
+        "AC-3.3"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Search page",
+          "url": "/search"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the from date",
+          "target": {
+            "by": "testid",
+            "name": "search-from"
+          },
+          "value": "2024-03-10"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the to date",
+          "target": {
+            "by": "testid",
+            "name": "search-to"
+          },
+          "value": "2024-03-15"
+        },
+        {
+          "_note": "The keywords are filled last so Enter in them submits the form, whatever the submit button is labelled.",
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the keywords",
+          "target": {
+            "by": "testid",
+            "name": "search-q"
+          },
+          "value": "morning coffee {{secret:QA_SEED_SEARCH_WORD}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the from date went to the server as a filter",
+          "expected": {
+            "kind": "url_contains",
+            "url": "from=2024-03-10"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post made on the from date is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ORGANIZER_EARLY_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post made later in the day on the to date is still listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_LATE_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post older than the from date is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_EARLY_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the post newer than the to date is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_OWN_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "two posts matched",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "2 posts found",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same dated search for the session",
+          "method": "GET",
+          "api_path": "/search?q=morning+coffee+{{secret:QA_SEED_SEARCH_WORD}}&from=2024-03-10&to=2024-03-15",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member ticks only people I follow and sees the followed members' posts but not their own or other members'",
+      "tags": [
+        "MM-18",
+        "MM-17",
+        "AC-3",
+        "AC-3.4"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Search page",
+          "url": "/search"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "tick the only-people-I-follow checkbox",
+          "target": {
+            "by": "testid",
+            "name": "search-followed"
+          }
+        },
+        {
+          "_note": "The keywords are filled after the tick so Enter in them submits the form, whatever the submit button is labelled.",
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the keywords",
+          "target": {
+            "by": "testid",
+            "name": "search-q"
+          },
+          "value": "morning coffee {{secret:QA_SEED_SEARCH_WORD}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the followed filter went to the server",
+          "expected": {
+            "kind": "url_contains",
+            "url": "followed="
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a followed member's earlier matching post is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_EARLY_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a followed member's later matching post is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_LATE_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a member the user does not follow is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ORGANIZER_LATE_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's own matching post is not listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_OWN_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "two posts matched",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "2 posts found",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same followed search for the session",
+          "method": "GET",
+          "api_path": "/search?q=morning+coffee+{{secret:QA_SEED_SEARCH_WORD}}&followed=1",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member searches for words no post holds and the page says nothing matched",
+      "tags": [
+        "MM-18",
+        "MM-17",
+        "AC-4"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Search page",
+          "url": "/search"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the search word with a word no post holds",
+          "target": {
+            "by": "testid",
+            "name": "search-q"
+          },
+          "value": "{{secret:QA_SEED_SEARCH_WORD}} zzzunmatched"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search went to the server as a query",
+          "expected": {
+            "kind": "url_contains",
+            "url": "q={{secret:QA_SEED_SEARCH_WORD}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page shows the empty state",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-empty"
+            }
+          }
+        },
+        {
+          "_note": "The wording is the contract's pinned empty-state text.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the empty state says nothing matched",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "No posts match your search.",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no post is listed",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_ATTENDEE_EARLY_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same search for the session",
+          "method": "GET",
+          "api_path": "/search?q={{secret:QA_SEED_SEARCH_WORD}}+zzzunmatched",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member pages through a long result list with Older posts and the author filter stays in the link",
+      "tags": [
+        "MM-18",
+        "MM-17",
+        "AC-5"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Search page",
+          "url": "/search"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the word 26 of the author's posts hold",
+          "target": {
+            "by": "testid",
+            "name": "search-q"
+          },
+          "value": "{{secret:QA_SEED_PAGE_WORD}}"
+        },
+        {
+          "_note": "The author is filled last so Enter in it submits the form, whatever the submit button is labelled.",
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the author's username",
+          "target": {
+            "by": "testid",
+            "name": "search-author"
+          },
+          "value": "{{secret:QA_SEED_ATTENDEE_USERNAME}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the newest match is on the first page",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_PAGE_NEWEST_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the oldest match is not on the first page, which holds 25",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_PAGE_OLDEST_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "follow Older posts",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Older posts",
+            "exact": true,
+            "nth": 0
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link led to the second page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "page=2"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the link kept the author filter",
+          "expected": {
+            "kind": "url_contains",
+            "url": "author={{secret:QA_SEED_ATTENDEE_USERNAME}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the oldest match is on the second page",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_PAGE_OLDEST_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "Last of the checks, so a different count wording fails only this one.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the count still says 26 posts matched",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "26 posts found",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the second page of the same search for the session",
+          "method": "GET",
+          "api_path": "/search?q={{secret:QA_SEED_PAGE_WORD}}&author={{secret:QA_SEED_ATTENDEE_USERNAME}}&page=2",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member types a query in the top bar search box and lands on the search results for it",
+      "tags": [
+        "MM-18",
+        "AC-7"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home signed in",
+          "url": "/index"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the search word in the top bar box",
+          "target": {
+            "by": "placeholder",
+            "name": "Search",
+            "nth": 0
+          },
+          "value": "{{secret:QA_SEED_SEARCH_WORD}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the top bar search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the top bar led to the search page",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/search"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the top bar query is the search's query",
+          "expected": {
+            "kind": "url_contains",
+            "url": "q={{secret:QA_SEED_SEARCH_WORD}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search page shows the count",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "search-count"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a post holding the typed word is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_SEARCH_UNMATCHED_BODY}}",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "Last of the checks, so a different count wording fails only this one.",
+          "kind": "assert",
+          "op": "assert",
+          "intent": "six posts matched",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "6 posts found",
+              "nth": 0
+            }
+          }
+        },
+        {
+          "_note": "The app is server-rendered and its post search JSON takes a token, not the session, so this call only confirms the server answers 200 for the session on the same search. The result itself is the fresh page load before it.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same search for the session",
+          "method": "GET",
+          "api_path": "/search?q={{secret:QA_SEED_SEARCH_WORD}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member uses Explore, Events and Profile in the navigation and each opens as before",
+      "tags": [
+        "MM-18",
+        "AC-10"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home signed in",
+          "url": "/index"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "open Explore from the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Explore",
+            "exact": true,
+            "nth": 0
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Explore opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/explore"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "open Events from the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Events",
+            "exact": true,
+            "nth": 0
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Events opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "open the member's profile from the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Profile",
+            "exact": true,
+            "nth": 0
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile of the signed-in member opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_LOGIN_USERNAME}}"
+          }
+        },
+        {
+          "_note": "Only the pages' routes are asserted: the existing look has no frozen element to assert.",
+          "kind": "action",
+          "op": "api",
+          "intent": "the server still serves Explore to the signed-in session",
+          "method": "GET",
+          "api_path": "/explore",
+          "status": 200
+        }
+      ]
+    }
+  ]
+}
