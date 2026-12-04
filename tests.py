@@ -1,10 +1,12 @@
 #!/usr/bin/env python
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from urllib.parse import urlsplit, parse_qs
 import unittest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from app import create_app, db
 from app.models import User, Post, Event
+from app.post_search import SearchError, parse_search_args, search_query
 from config import Config
 
 
@@ -415,6 +417,241 @@ class EventRouteCase(unittest.TestCase):
         self.assertIn('data-testid="delete-event-{}"'.format(mine), body)
         self.assertIn('data-testid="event-{}"'.format(theirs), body)
         self.assertNotIn('data-testid="delete-event-{}"'.format(theirs), body)
+
+
+class PostSearchCase(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(TestConfig)
+        self.app_context = self.app.app_context()
+        self.app_context.push()
+        db.create_all()
+        self.john = User(username='john', email='john@example.com')
+        self.susan = User(username='susan', email='susan@example.com')
+        self.mary = User(username='mary', email='mary@example.com')
+        db.session.add_all([self.john, self.susan, self.mary])
+        db.session.commit()
+
+    def tearDown(self):
+        db.session.remove()
+        db.drop_all()
+        self.app_context.pop()
+
+    def add_post(self, author, body, timestamp=datetime(2026, 12, 4, 10, 0)):
+        post = Post(body=body, author=author, timestamp=timestamp)
+        db.session.add(post)
+        db.session.commit()
+        return post
+
+    def search(self, args, viewer=None):
+        criteria = parse_search_args(args)
+        query = search_query(criteria, viewer or self.john)
+        return [post.body for post in db.session.scalars(query)]
+
+    def assertSearchError(self, args, field, message):
+        with self.assertRaises(SearchError) as caught:
+            parse_search_args(args)
+        self.assertEqual(caught.exception.field, field)
+        self.assertEqual(caught.exception.message, message)
+
+    def test_keywords_match_in_any_order_ignoring_case(self):
+        self.add_post(self.john, 'Coffee morning')
+        self.add_post(self.susan, 'MORNING coffee!')
+        self.add_post(self.mary, 'tea')
+        self.assertCountEqual(self.search({'q': 'coffee morning'}),
+                              ['Coffee morning', 'MORNING coffee!'])
+
+    def test_every_keyword_must_appear(self):
+        self.add_post(self.john, 'Coffee morning')
+        self.add_post(self.john, 'Coffee only')
+        self.assertEqual(self.search({'q': 'morning coffee'}),
+                         ['Coffee morning'])
+
+    def test_keywords_are_substrings_split_on_any_whitespace(self):
+        self.add_post(self.john, 'Cappuccino for breakfast')
+        self.add_post(self.john, 'Cappuccino only')
+        self.assertEqual(self.search({'q': '  ccino \t  break '}),
+                         ['Cappuccino for breakfast'])
+
+    def test_percent_matches_only_literal_percent(self):
+        self.add_post(self.john, '50% off')
+        self.add_post(self.john, 'fifty off')
+        self.assertEqual(self.search({'q': '%'}), ['50% off'])
+
+    def test_underscore_matches_only_literal_underscore(self):
+        self.add_post(self.john, 'snake_case')
+        self.add_post(self.john, 'snakexcase')
+        self.assertEqual(self.search({'q': '_'}), ['snake_case'])
+
+    def test_backslash_matches_only_literal_backslash(self):
+        self.add_post(self.john, 'C:\\temp')
+        self.add_post(self.john, 'plain')
+        self.assertEqual(self.search({'q': '\\'}), ['C:\\temp'])
+
+    def test_slash_matches_only_literal_slash(self):
+        self.add_post(self.john, 'a/b')
+        self.add_post(self.john, 'ab')
+        self.assertEqual(self.search({'q': '/'}), ['a/b'])
+
+    def test_case_insensitive_like_on_postgresql(self):
+        criteria = parse_search_args({'q': 'coffee'})
+        sql = str(search_query(criteria, self.john).compile(
+            dialect=postgresql.dialect()))
+        self.assertIn('ILIKE', sql)
+
+    def test_author_filter_is_exact(self):
+        self.add_post(self.john, 'hello from john')
+        self.add_post(self.susan, 'hello from susan')
+        self.assertEqual(self.search({'q': 'hello', 'author': 'susan'}),
+                         ['hello from susan'])
+        self.assertCountEqual(self.search({'q': 'hello', 'author': ' '}),
+                              ['hello from john', 'hello from susan'])
+
+    def test_to_date_includes_the_whole_day(self):
+        self.add_post(self.john, 'post late', datetime(2026, 12, 4, 23, 59))
+        self.add_post(self.john, 'post next day', datetime(2026, 12, 5, 0, 0))
+        self.assertEqual(self.search({'q': 'post', 'to': '2026-12-04'}),
+                         ['post late'])
+
+    def test_from_date_is_inclusive_from_midnight(self):
+        self.add_post(self.john, 'post early', datetime(2026, 12, 4, 0, 0))
+        self.add_post(self.john, 'post day before',
+                      datetime(2026, 12, 3, 23, 59))
+        self.assertEqual(self.search({'q': 'post', 'from': '2026-12-04'}),
+                         ['post early'])
+
+    def test_from_equal_to_is_a_single_day(self):
+        self.add_post(self.john, 'post day before',
+                      datetime(2026, 12, 3, 23, 59))
+        self.add_post(self.john, 'post morning', datetime(2026, 12, 4, 0, 0))
+        self.add_post(self.john, 'post evening', datetime(2026, 12, 4, 23, 59))
+        self.add_post(self.john, 'post day after', datetime(2026, 12, 5, 0, 0))
+        self.assertEqual(
+            self.search({'q': 'post', 'from': '2026-12-04',
+                         'to': '2026-12-04'}),
+            ['post evening', 'post morning'])
+
+    def test_blank_dates_are_ignored(self):
+        self.add_post(self.john, 'any date')
+        self.assertEqual(self.search({'q': 'any', 'from': '', 'to': ' '}),
+                         ['any date'])
+
+    def test_followed_excludes_the_viewers_own_posts(self):
+        self.john.follow(self.susan)
+        db.session.commit()
+        self.add_post(self.john, 'hello from john')
+        self.add_post(self.susan, 'hello from susan')
+        self.add_post(self.mary, 'hello from mary')
+        self.assertEqual(self.search({'q': 'hello', 'followed': '1'}),
+                         ['hello from susan'])
+        self.assertCountEqual(self.search({'q': 'hello', 'followed': '0'}),
+                              ['hello from john', 'hello from susan',
+                               'hello from mary'])
+
+    def test_followed_with_author_filter(self):
+        self.john.follow(self.susan)
+        db.session.commit()
+        self.add_post(self.susan, 'hello from susan')
+        self.add_post(self.mary, 'hello from mary')
+        self.assertEqual(
+            self.search({'q': 'hello', 'followed': '1', 'author': 'mary'}),
+            [])
+
+    def test_results_are_newest_first_with_id_tiebreak(self):
+        same = datetime(2026, 12, 4, 10, 0)
+        self.add_post(self.john, 'post old', datetime(2026, 12, 1, 10, 0))
+        self.add_post(self.john, 'post tie first', same)
+        self.add_post(self.john, 'post tie second', same)
+        self.add_post(self.john, 'post newest', datetime(2026, 12, 5, 10, 0))
+        self.assertEqual(self.search({'q': 'post'}),
+                         ['post newest', 'post tie second', 'post tie first',
+                          'post old'])
+
+    def test_results_are_not_capped(self):
+        for i in range(30):
+            self.add_post(self.john, 'bulk post {}'.format(i))
+        self.assertEqual(len(self.search({'q': 'bulk'})), 30)
+
+    def test_blank_keywords_are_rejected(self):
+        message = 'Please enter keywords.'
+        self.assertSearchError({}, 'q', message)
+        self.assertSearchError({'q': ''}, 'q', message)
+        self.assertSearchError({'q': '  \t '}, 'q', message)
+
+    def test_keywords_are_capped_at_200_characters(self):
+        self.assertSearchError({'q': 'a' * 201}, 'q',
+                               'Keywords must be at most 200 characters.')
+        self.assertEqual(parse_search_args({'q': 'a' * 200}).q, 'a' * 200)
+
+    def test_invalid_dates_are_rejected(self):
+        message = 'Please enter a valid date.'
+        for value in ['yesterday', '2026-13-01', '2026-02-30', '2026-1-4',
+                      '20261204', '2026-12-04T10:00']:
+            self.assertSearchError({'q': 'a', 'from': value}, 'from',
+                                   message)
+            self.assertSearchError({'q': 'a', 'to': value}, 'to', message)
+
+    def test_to_before_from_is_rejected(self):
+        self.assertSearchError({'q': 'a', 'from': '2026-12-05',
+                                'to': '2026-12-04'}, 'to',
+                               'The to-date must not be before the '
+                               'from-date.')
+
+    def test_unknown_author_is_rejected(self):
+        self.assertSearchError({'q': 'a', 'author': 'nobody'}, 'author',
+                               'No user with that username.')
+
+    def test_validation_order_is_q_from_to_range_author(self):
+        self.assertSearchError({'q': '', 'from': 'bad', 'author': 'nobody'},
+                               'q', 'Please enter keywords.')
+        self.assertSearchError({'q': 'a', 'from': 'bad', 'to': 'bad'},
+                               'from', 'Please enter a valid date.')
+        self.assertSearchError({'q': 'a', 'to': 'bad', 'author': 'nobody'},
+                               'to', 'Please enter a valid date.')
+        self.assertSearchError({'q': 'a', 'from': '2026-12-05',
+                                'to': '2026-12-04', 'author': 'nobody'},
+                               'to', 'The to-date must not be before the '
+                               'from-date.')
+
+    def test_parsed_criteria(self):
+        criteria = parse_search_args({
+            'q': ' Coffee  morning ', 'author': 'susan',
+            'from': '2026-12-01', 'to': '2026-12-04', 'followed': '1',
+            'page': '3'})
+        self.assertEqual(criteria.q, 'Coffee  morning')
+        self.assertEqual(criteria.keywords, ('Coffee', 'morning'))
+        self.assertEqual(criteria.author, 'susan')
+        self.assertEqual(criteria.author_id, self.susan.id)
+        self.assertEqual(criteria.date_from, date(2026, 12, 1))
+        self.assertEqual(criteria.date_to, date(2026, 12, 4))
+        self.assertTrue(criteria.followed)
+        self.assertEqual(criteria.page, 3)
+
+    def test_parsed_defaults(self):
+        criteria = parse_search_args({'q': 'coffee'})
+        self.assertIsNone(criteria.author)
+        self.assertIsNone(criteria.author_id)
+        self.assertIsNone(criteria.date_from)
+        self.assertIsNone(criteria.date_to)
+        self.assertFalse(criteria.followed)
+        self.assertEqual(criteria.page, 1)
+
+    def test_page_falls_back_to_the_first_page(self):
+        for value in ['abc', '', '0', '-2']:
+            self.assertEqual(
+                parse_search_args({'q': 'a', 'page': value}).page, 1, value)
+
+    def test_post_to_dict(self):
+        post = self.add_post(self.john, 'Coffee morning',
+                             datetime(2026, 12, 4, 10, 0))
+        post.language = 'en'
+        db.session.commit()
+        self.assertEqual(post.to_dict(), {
+            'id': post.id,
+            'body': 'Coffee morning',
+            'timestamp': '2026-12-04T10:00:00+00:00',
+            'language': 'en',
+            'author': {'id': self.john.id, 'username': 'john'},
+        })
 
 
 if __name__ == '__main__':
