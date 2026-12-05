@@ -108,12 +108,13 @@ class BookmarkModelCase(unittest.TestCase):
     def test_post_and_user_tables_are_unchanged(self):
         self.assertEqual(
             set(db.metadata.tables['post'].columns.keys()),
-            {'id', 'body', 'timestamp', 'user_id', 'language'})
+            {'id', 'body', 'timestamp', 'user_id', 'language', 'hidden'})
         self.assertEqual(
             set(db.metadata.tables['user'].columns.keys()),
             {'id', 'username', 'email', 'password_hash', 'about_me',
              'last_seen', 'last_message_read_time', 'token',
-             'token_expiration', 'avatar_data', 'avatar_updated_at'})
+             'token_expiration', 'avatar_data', 'avatar_updated_at',
+             'is_moderator'})
 
     def test_second_row_for_same_user_and_post_is_rejected(self):
         u = self.add_user('susan')

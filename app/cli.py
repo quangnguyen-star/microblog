@@ -1,6 +1,9 @@
 import os
 from flask import Blueprint
 import click
+import sqlalchemy as sa
+from app import db
+from app.models import User
 
 bp = Blueprint('cli', __name__, cli_group=None)
 
@@ -38,3 +41,15 @@ def compile():
     """Compile all languages."""
     if os.system('pybabel compile -d app/translations'):
         raise RuntimeError('compile command failed')
+
+
+@bp.cli.command('set-moderator')
+@click.argument('username')
+def set_moderator(username):
+    """Give a user the moderator role."""
+    user = db.session.scalar(sa.select(User).where(User.username == username))
+    if user is None:
+        raise click.ClickException(f'No user named {username}.')
+    user.is_moderator = True
+    db.session.commit()
+    click.echo(f'{user.username} is now a moderator.')

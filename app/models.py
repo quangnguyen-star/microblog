@@ -49,6 +49,24 @@ class PastEventError(Exception):
     """An RSVP was changed or withdrawn after its event had started."""
 
 
+REPORT_REASONS = ('spam', 'harassment', 'other')
+REPORT_OPEN = 'open'
+REPORT_HIDDEN = 'hidden'
+REPORT_DISMISSED = 'dismissed'
+
+
+class OwnPostReportError(Exception):
+    """A user tried to report their own post."""
+
+
+class AlreadyReportedError(Exception):
+    """A user tried to report a post they had already reported."""
+
+
+class ReportResolvedError(Exception):
+    """A report was hidden or dismissed after a moderator had resolved it."""
+
+
 def naive_utcnow():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -80,6 +98,8 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
     avatar_data: so.Mapped[Optional[bytes]] = so.mapped_column(
         sa.LargeBinary, deferred=True)
     avatar_updated_at: so.Mapped[Optional[datetime]]
+    is_moderator: so.Mapped[bool] = so.mapped_column(
+        default=False, server_default=sa.false())
 
     posts: so.WriteOnlyMapped['Post'] = so.relationship(
         back_populates='author')
@@ -164,6 +184,7 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
                 Follower.id == self.id,
                 Author.id == self.id,
             ))
+            .where(Post.visible_to(self))
             .group_by(Post)
             .order_by(Post.timestamp.desc())
         )
@@ -264,9 +285,45 @@ class User(PaginatedAPIMixin, UserMixin, db.Model):
         return (
             sa.select(Post)
             .join(Bookmark, Bookmark.post_id == Post.id)
-            .where(Bookmark.user_id == self.id)
+            .where(Bookmark.user_id == self.id, Post.visible_to(self))
             .order_by(Bookmark.timestamp.desc(), Bookmark.id.desc())
         )
+
+    def report_post(self, post, reason, note):
+        """Report the post to the moderators and commit; returns the Report.
+
+        A user has one report per post for good, even after a moderator has
+        resolved it. Two first-time reports can race past has_reported(); the
+        loser hits the unique constraint, so it rolls back and is told the
+        post was already reported.
+        """
+        if reason not in REPORT_REASONS:
+            raise ValueError(f'invalid report reason: {reason!r}')
+        if post.user_id == self.id:
+            raise OwnPostReportError(
+                f'user {self.id} wrote post {post.id}')
+        if self.has_reported(post):
+            raise AlreadyReportedError(
+                f'user {self.id} already reported post {post.id}')
+        report = Report(reporter=self, post=post, reason=reason,
+                        note=(note or '').strip() or None)
+        db.session.add(report)
+        try:
+            db.session.commit()
+        except sa.exc.IntegrityError:
+            db.session.rollback()
+            existing = db.session.scalar(sa.select(Report.id).where(
+                Report.reporter_id == self.id, Report.post_id == post.id))
+            if existing is None:
+                raise
+            raise AlreadyReportedError(
+                f'user {self.id} already reported post {post.id}')
+        return report
+
+    def has_reported(self, post):
+        query = sa.select(Report.id).where(Report.reporter_id == self.id,
+                                           Report.post_id == post.id)
+        return db.session.scalar(query) is not None
 
     def to_dict(self, include_email=False):
         data = {
@@ -332,11 +389,18 @@ class Post(PaginatedAPIMixin, db.Model):
     user_id: so.Mapped[int] = so.mapped_column(sa.ForeignKey(User.id),
                                                index=True)
     language: so.Mapped[Optional[str]] = so.mapped_column(sa.String(5))
+    hidden: so.Mapped[bool] = so.mapped_column(
+        default=False, server_default=sa.false())
 
     author: so.Mapped[User] = so.relationship(back_populates='posts')
 
     def __repr__(self):
         return '<Post {}>'.format(self.body)
+
+    @classmethod
+    def visible_to(cls, user):
+        """Clause for posts the user may see: not hidden, or their own."""
+        return sa.or_(cls.hidden == sa.false(), cls.user_id == user.id)
 
     def to_dict(self):
         return {
@@ -591,3 +655,93 @@ def bookmarked_post_ids(user, post_ids):
     query = sa.select(Bookmark.post_id).where(
         Bookmark.user_id == user.id, Bookmark.post_id.in_(post_ids))
     return set(db.session.scalars(query))
+
+
+class Report(PaginatedAPIMixin, db.Model):
+    __tablename__ = 'report'
+    __table_args__ = (
+        sa.UniqueConstraint('reporter_id', 'post_id',
+                            name='uq_report_reporter_post'),
+    )
+
+    id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    post_id: so.Mapped[int] = so.mapped_column(
+        sa.ForeignKey(Post.id, ondelete='CASCADE'), index=True)
+    reporter_id: so.Mapped[int] = so.mapped_column(sa.ForeignKey(User.id),
+                                                   index=True)
+    reason: so.Mapped[str] = so.mapped_column(sa.String(20))
+    note: so.Mapped[Optional[str]] = so.mapped_column(sa.String(300))
+    status: so.Mapped[str] = so.mapped_column(
+        sa.String(10), default=REPORT_OPEN, server_default=REPORT_OPEN)
+    timestamp: so.Mapped[datetime] = so.mapped_column(
+        default=lambda: datetime.now(timezone.utc))
+
+    post: so.Mapped[Post] = so.relationship()
+    reporter: so.Mapped[User] = so.relationship()
+
+    def __repr__(self):
+        return '<Report {} {}>'.format(self.reporter_id, self.post_id)
+
+    @classmethod
+    def open_select(cls):
+        return (
+            sa.select(cls)
+            .where(cls.status == REPORT_OPEN)
+            .order_by(cls.timestamp, cls.id)
+        )
+
+    def hide(self):
+        """Hide the reported post and commit.
+
+        Every open report on the post is resolved as hidden, this one
+        included. The post row is touched first, so two moderators hiding the
+        same post queue up on it and the loser finds this report resolved.
+        """
+        db.session.execute(
+            sa.update(Post).where(Post.id == self.post_id).values(hidden=True))
+        self._resolve(REPORT_HIDDEN)
+        db.session.execute(
+            sa.update(Report)
+            .where(Report.post_id == self.post_id,
+                   Report.status == REPORT_OPEN)
+            .values(status=REPORT_HIDDEN))
+        db.session.commit()
+
+    def dismiss(self):
+        """Dismiss only this report and commit; the post stays as it was."""
+        self._resolve(REPORT_DISMISSED)
+        db.session.commit()
+
+    def _resolve(self, status):
+        # The status guard in the UPDATE is what lets only one of two
+        # moderators resolve the same report.
+        result = db.session.execute(
+            sa.update(Report)
+            .where(Report.id == self.id, Report.status == REPORT_OPEN)
+            .values(status=status))
+        if result.rowcount == 0:
+            db.session.rollback()
+            raise ReportResolvedError(
+                f'report {self.id} has already been resolved')
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'post': {
+                'id': self.post.id,
+                'body': self.post.body,
+                'author': {
+                    'id': self.post.author.id,
+                    'username': self.post.author.username,
+                },
+            },
+            'reporter': {
+                'id': self.reporter.id,
+                'username': self.reporter.username,
+            },
+            'reason': self.reason,
+            'note': self.note,
+            'status': self.status,
+            'timestamp': self.timestamp.replace(
+                tzinfo=timezone.utc).isoformat(),
+        }

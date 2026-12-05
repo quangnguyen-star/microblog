@@ -91,7 +91,7 @@ def like_pattern(word):
 
 
 def search_query(criteria, viewer):
-    query = sa.select(Post)
+    query = sa.select(Post).where(Post.visible_to(viewer))
     for word in criteria.keywords:
         query = query.where(
             Post.body.ilike(like_pattern(word), escape=LIKE_ESCAPE))
