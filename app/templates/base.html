@@ -42,6 +42,11 @@
             <li class="nav-item">
               <a class="nav-link"{% if request.endpoint == 'main.search' %} aria-current="page"{% endif %} href="{{ url_for('main.search') }}">{{ _('Search') }}</a>
             </li>
+            {% if current_user.is_moderator %}
+            <li class="nav-item">
+              <a class="nav-link"{% if request.endpoint == 'main.reports' %} aria-current="page"{% endif %} href="{{ url_for('main.reports') }}">{{ _('Reports') }}</a>
+            </li>
+            {% endif %}
             {% endif %}
             {% if g.search_form %}
             <form class="navbar-form navbar-left" method="get" action="{{ url_for('main.search') }}">

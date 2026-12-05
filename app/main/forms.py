@@ -2,15 +2,15 @@ from datetime import datetime, timezone
 from flask import request
 from flask_wtf import FlaskForm
 from flask_wtf.file import FileField
-from wtforms import BooleanField, StringField, SubmitField, TextAreaField, \
-    DateTimeLocalField
+from wtforms import BooleanField, SelectField, StringField, SubmitField, \
+    TextAreaField, DateTimeLocalField
 from wtforms.validators import ValidationError, DataRequired, InputRequired, \
     Length, Optional
 import sqlalchemy as sa
 from flask_babel import _, lazy_gettext as _l
 from app import db
 from app.avatars import AvatarError, process_avatar
-from app.models import User
+from app.models import REPORT_REASONS, User
 
 
 class EditProfileForm(FlaskForm):
@@ -120,3 +120,22 @@ class EventForm(FlaskForm):
         if starts_at.data <= now:
             raise ValidationError(
                 _('Please choose a date and time in the future.'))
+
+
+REPORT_REASON_LABELS = {
+    'spam': _l('Spam'),
+    'harassment': _l('Harassment'),
+    'other': _l('Other'),
+}
+
+
+class ReportForm(FlaskForm):
+    reason = SelectField(
+        _l('Reason'), validators=[DataRequired()],
+        choices=[(reason, REPORT_REASON_LABELS[reason])
+                 for reason in REPORT_REASONS])
+    note = TextAreaField(_l('Note (optional)'), validators=[
+        Optional(),
+        Length(max=300,
+               message=_l('Note must be at most %(max)d characters.'))])
+    submit = SubmitField(_l('Report post'))

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from functools import wraps
 from io import BytesIO
 from urllib.parse import urlsplit
 from flask import render_template, flash, redirect, url_for, request, g, \
@@ -6,15 +7,16 @@ from flask import render_template, flash, redirect, url_for, request, g, \
 from flask_login import current_user, login_required
 from flask_babel import _, get_locale
 import sqlalchemy as sa
+import sqlalchemy.orm as so
 from langdetect import detect, LangDetectException
 from PIL import Image
 from app import db
 from app.avatars import AVATAR_SIZE
 from app.main.forms import EditProfileForm, EmptyForm, PostForm, SearchForm, \
-    MessageForm, EventForm, PostSearchForm
+    MessageForm, EventForm, PostSearchForm, ReportForm, REPORT_REASON_LABELS
 from app.models import User, Post, Message, Notification, Event, Rsvp, \
-    PastEventError, going_counts, bookmarked_post_ids, RSVP_GOING, \
-    RSVP_NOT_GOING
+    Report, AlreadyReportedError, ReportResolvedError, PastEventError, \
+    going_counts, bookmarked_post_ids, RSVP_GOING, RSVP_NOT_GOING
 from app.post_search import SearchError, parse_search_args, search_query
 from app.translate import translate
 from app.main import bp
@@ -61,14 +63,15 @@ def index():
                            posts=posts.items, next_url=next_url,
                            prev_url=prev_url,
                            bookmarked_ids=bookmarked_ids_of(posts.items),
-                           bookmark_form=EmptyForm())
+                           bookmark_form=EmptyForm(), report_links=True)
 
 
 @bp.route('/explore')
 @login_required
 def explore():
     page = request.args.get('page', 1, type=int)
-    query = sa.select(Post).order_by(Post.timestamp.desc())
+    query = sa.select(Post).where(Post.visible_to(current_user)).order_by(
+        Post.timestamp.desc())
     posts = db.paginate(query, page=page,
                         per_page=current_app.config['POSTS_PER_PAGE'],
                         error_out=False)
@@ -80,7 +83,7 @@ def explore():
                            posts=posts.items, next_url=next_url,
                            prev_url=prev_url,
                            bookmarked_ids=bookmarked_ids_of(posts.items),
-                           bookmark_form=EmptyForm())
+                           bookmark_form=EmptyForm(), report_links=True)
 
 
 @bp.route('/user/<username>')
@@ -88,7 +91,8 @@ def explore():
 def user(username):
     user = db.first_or_404(sa.select(User).where(User.username == username))
     page = request.args.get('page', 1, type=int)
-    query = user.posts.select().order_by(Post.timestamp.desc())
+    query = user.posts.select().where(
+        Post.visible_to(current_user)).order_by(Post.timestamp.desc())
     posts = db.paginate(query, page=page,
                         per_page=current_app.config['POSTS_PER_PAGE'],
                         error_out=False)
@@ -100,7 +104,7 @@ def user(username):
     return render_template('user.html', user=user, posts=posts.items,
                            next_url=next_url, prev_url=prev_url, form=form,
                            bookmarked_ids=bookmarked_ids_of(posts.items),
-                           bookmark_form=EmptyForm())
+                           bookmark_form=EmptyForm(), report_links=True)
 
 
 @bp.route('/user/<username>/popup')
@@ -236,7 +240,7 @@ def saved():
                            posts=posts.items, next_url=next_url,
                            prev_url=prev_url,
                            bookmarked_ids={post.id for post in posts.items},
-                           bookmark_form=EmptyForm())
+                           bookmark_form=EmptyForm(), report_links=True)
 
 
 @bp.route('/posts/<int:id>/bookmark', methods=['POST'])
@@ -245,7 +249,7 @@ def bookmark_post(id):
     post = db.first_or_404(sa.select(Post).where(Post.id == id))
     if EmptyForm().validate_on_submit():
         current_user.bookmark(post)
-    return redirect(bookmark_redirect_url(post))
+    return redirect(post_redirect_url(post))
 
 
 @bp.route('/posts/<int:id>/unbookmark', methods=['POST'])
@@ -254,12 +258,86 @@ def unbookmark_post(id):
     post = db.first_or_404(sa.select(Post).where(Post.id == id))
     if EmptyForm().validate_on_submit():
         current_user.unbookmark(post)
-    return redirect(bookmark_redirect_url(post))
+    return redirect(post_redirect_url(post))
 
 
-def bookmark_redirect_url(post):
+def post_redirect_url(post):
     target = local_next_target() or url_for('main.index')
     return '{}#post{}'.format(target.split('#', 1)[0], post.id)
+
+
+def moderator_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if not current_user.is_moderator:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
+@bp.route('/posts/<int:id>/report', methods=['GET', 'POST'])
+@login_required
+def report_post(id):
+    post = db.first_or_404(
+        sa.select(Post).where(Post.id == id, Post.visible_to(current_user)))
+    if post.user_id == current_user.id:
+        abort(403)
+    form = ReportForm()
+    if form.validate_on_submit():
+        try:
+            current_user.report_post(post, form.reason.data, form.note.data)
+            flash(_('Thanks, a moderator will review this post.'))
+        except AlreadyReportedError:
+            flash(_('You have already reported this post.'))
+        return redirect(post_redirect_url(post))
+    return render_template('report.html', title=_('Report post'), form=form,
+                           post=post,
+                           next_target=local_next_target(request.values))
+
+
+@bp.route('/reports')
+@moderator_required
+def reports():
+    page = request.args.get('page', 1, type=int)
+    query = Report.open_select().options(
+        so.joinedload(Report.post).joinedload(Post.author),
+        so.joinedload(Report.reporter))
+    open_reports = db.paginate(
+        query, page=page, per_page=current_app.config['POSTS_PER_PAGE'],
+        error_out=False)
+    next_url = url_for('main.reports', page=open_reports.next_num) \
+        if open_reports.has_next else None
+    prev_url = url_for('main.reports', page=open_reports.prev_num) \
+        if open_reports.has_prev else None
+    return render_template('reports.html', title=_('Reports'),
+                           reports=open_reports.items, next_url=next_url,
+                           prev_url=prev_url, resolve_form=EmptyForm(),
+                           reason_labels=REPORT_REASON_LABELS)
+
+
+@bp.route('/reports/<int:id>/hide', methods=['POST'])
+@moderator_required
+def hide_report(id):
+    return resolve_report(id, Report.hide, _('The post has been hidden.'))
+
+
+@bp.route('/reports/<int:id>/dismiss', methods=['POST'])
+@moderator_required
+def dismiss_report(id):
+    return resolve_report(id, Report.dismiss,
+                          _('The report has been dismissed.'))
+
+
+def resolve_report(id, resolve, message):
+    report = db.first_or_404(sa.select(Report).where(Report.id == id))
+    if EmptyForm().validate_on_submit():
+        try:
+            resolve(report)
+            flash(message)
+        except ReportResolvedError:
+            flash(_('This report has already been resolved.'))
+    return redirect(url_for('main.reports'))
 
 
 @bp.route('/translate', methods=['POST'])
@@ -296,7 +374,7 @@ def search():
                            posts=posts.items, next_url=next_url,
                            prev_url=prev_url,
                            bookmarked_ids=bookmarked_ids_of(posts.items),
-                           bookmark_form=EmptyForm())
+                           bookmark_form=EmptyForm(), report_links=True)
 
 
 def search_url(criteria, page):
@@ -417,8 +495,8 @@ def rsvp_statuses_of(user, event_ids):
     return dict(db.session.execute(query).tuples().all())
 
 
-def local_next_target():
-    target = request.form.get('next', '')
+def local_next_target(values=None):
+    target = (request.form if values is None else values).get('next', '')
     parts = urlsplit(target)
     if target.startswith('/') and not target.startswith('//') \
             and '\\' not in target and not parts.scheme \

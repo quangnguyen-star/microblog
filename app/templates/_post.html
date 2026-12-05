@@ -15,6 +15,9 @@
                     username=user_link, when=moment(post.timestamp).fromNow()) }}
                 <br>
                 <span id="post{{ post.id }}">{{ post.body }}</span>
+                {%- if post.hidden %}
+                <br><span class="badge text-bg-warning mt-1">{{ _('Hidden by a moderator') }}</span>
+                {%- endif %}
                 {% if post.language and post.language != g.locale %}
                 <br><br>
                 <span id="translation{{ post.id }}">
@@ -36,6 +39,14 @@
                             aria-describedby="post{{ post.id }}"
                             data-testid="bookmark-{{ post.id }}">{{ _('Saved') if saved else _('Save') }}</button>
                 </form>
+                {%- endif %}
+                {%- if report_links and post.user_id != current_user.id %}
+                <div class="mt-2">
+                    <a class="link-secondary small"
+                       href="{{ url_for('main.report_post', id=post.id, next=request.full_path.rstrip('?')) }}"
+                       aria-describedby="post{{ post.id }}"
+                       data-testid="report-{{ post.id }}">{{ _('Report') }}</a>
+                </div>
                 {%- endif %}
             </td>
         </tr>

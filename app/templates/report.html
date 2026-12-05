@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "bootstrap_wtf.html" as wtf %}
+
+{% block content %}
+    <h1>{{ _('Report post') }}</h1>
+    <blockquote class="blockquote border-start ps-3 mb-4">
+        <p class="mb-1 text-break" id="reported-post">{{ post.body }}</p>
+        <footer class="blockquote-footer">{{ post.author.username }}</footer>
+    </blockquote>
+    <form action="{{ url_for('main.report_post', id=post.id) }}" method="post" data-testid="report-form">
+        {{ form.hidden_tag() }}
+        {% if next_target %}
+        <input type="hidden" name="next" value="{{ next_target }}">
+        {% endif %}
+        {% for error in form.errors.get('csrf_token', []) %}
+        <div class="invalid-feedback d-block">{{ error }}</div>
+        {% endfor %}
+        {{ wtf.form_field(form.reason) }}
+        {% for error in form.reason.errors %}
+        <div class="invalid-feedback d-block mb-3">{{ error }}</div>
+        {% endfor %}
+        {{ wtf.form_field(form.note) }}
+        {{ wtf.form_field(form.submit) }}
+    </form>
+{% endblock %}

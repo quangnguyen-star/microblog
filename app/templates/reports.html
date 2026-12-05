@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <h1>{{ _('Reports') }}</h1>
+    {% if reports %}
+    <ul class="list-group mb-3">
+        {% for report in reports %}
+        <li class="list-group-item" data-testid="report-row-{{ report.id }}">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+                <div>
+                    <p class="mb-1 text-break" id="report-post-{{ report.id }}">{{ report.post.body }}</p>
+                    <p class="mb-1 small text-muted">
+                        {% set author_link %}
+                            <a href="{{ url_for('main.user', username=report.post.author.username) }}">{{ report.post.author.username }}</a>
+                        {% endset %}
+                        {{ _('Posted by %(username)s', username=author_link) }}
+                    </p>
+                    <p class="mb-1 small text-muted">
+                        {% set reporter_link %}
+                            <a href="{{ url_for('main.user', username=report.reporter.username) }}">{{ report.reporter.username }}</a>
+                        {% endset %}
+                        {{ _('Reported by %(username)s %(when)s',
+                            username=reporter_link, when=moment(report.timestamp).fromNow()) }}
+                    </p>
+                    <p class="mb-1 small">
+                        <strong>{{ _('Reason') }}:</strong> {{ reason_labels.get(report.reason, report.reason) }}
+                    </p>
+                    {% if report.note %}
+                    <p class="mb-1 small text-break" style="white-space: pre-line;"><strong>{{ _('Note') }}:</strong> {{ report.note }}</p>
+                    {% endif %}
+                </div>
+                <div class="d-flex gap-2">
+                    <form action="{{ url_for('main.hide_report', id=report.id) }}" method="post">
+                        {{ resolve_form.hidden_tag() }}
+                        <button type="submit" class="btn btn-danger btn-sm"
+                                aria-describedby="report-post-{{ report.id }}"
+                                data-testid="report-hide-{{ report.id }}">{{ _('Hide post') }}</button>
+                    </form>
+                    <form action="{{ url_for('main.dismiss_report', id=report.id) }}" method="post">
+                        {{ resolve_form.hidden_tag() }}
+                        <button type="submit" class="btn btn-outline-secondary btn-sm"
+                                aria-describedby="report-post-{{ report.id }}"
+                                data-testid="report-dismiss-{{ report.id }}">{{ _('Dismiss') }}</button>
+                    </form>
+                </div>
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p data-testid="reports-empty">{{ _('No open reports.') }}</p>
+    {% endif %}
+    {% if prev_url or next_url %}
+    <nav aria-label="Report navigation">
+        <ul class="pagination">
+            <li class="page-item{% if not prev_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ prev_url or '#' }}"{% if not prev_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    <span aria-hidden="true">&larr;</span> {{ _('Newer reports') }}
+                </a>
+            </li>
+            <li class="page-item{% if not next_url %} disabled{% endif %}">
+                <a class="page-link" href="{{ next_url or '#' }}"{% if not next_url %} aria-disabled="true" tabindex="-1"{% endif %}>
+                    {{ _('Older reports') }} <span aria-hidden="true">&rarr;</span>
+                </a>
+            </li>
+        </ul>
+    </nav>
+    {% endif %}
+{% endblock %}
