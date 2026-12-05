@@ -1,0 +1,1471 @@
+{
+  "_about": "Report a post + moderation queue (MM-32). One scenario per stage of the two journeys. The reporter's journey, as the QA user: see Report under other members' posts on Home, Explore, a profile, search results and Saved (MM-36, AC-1.1); see none under their own post and be refused the report page for it (AC-1.2, AC-3); open the report page, pick a reason, add a note and be thanked (AC-2.1, AC-2.3); send without a note (AC-2.2); be told a post is already reported (AC-4). The moderator's journey: a user who is not a moderator has no Reports link and gets 403 (AC-6.1, AC-8); a moderator, made one by flask set-moderator, opens the queue and sees a report (AC-5.1, AC-6.1, AC-6.2); dismisses one and the post stays (AC-6.3); hides one and the post goes (AC-6.4). Then what a hidden post looks like: gone for other members on Home, Explore, a profile and search (AC-7.1) and marked Hidden by a moderator for its author (AC-7.2). The last scenario checks Saved, Events, Search and Messages still open and Messages has no Report link (AC-11). Cards: MM-34 built the stored reports, the command and the hidden-post filter, MM-35 the token API, MM-36 the web pages. The app is server-rendered and its report and moderation routes are POST forms with a CSRF token, so a suite can only drive them by clicking the buttons; each result is read back by a fresh page load (the already-reported message, the queue, the author's profile), and every scenario that clicks ends with an api GET as the session user pinned to the status the server must answer (200 for a page it serves, 403 for the refusals). The moderator scenarios run as \"session\": \"moderator\" and runs_alone, each in a fresh shard: QA mints that session with QA_LOGIN_ROLE=moderator, and the shared queue holds 25 to a page. Not asserted, on purpose: (1) the reason and the time of a queue row (AC-6.2): a reason repeats on every row of its kind and the time is a relative moment, so neither names one row; (2) the oldest-first order (AC-6.2): the suite language has no positional assertion; (3) the over-300-characters note refusal (AC-2.2): the note box carries maxlength=300, so neither a user nor the QA runner's fill can enter a 301st character, and a JSON api step cannot carry the form's CSRF token.",
+  "_note": "QA_SEED_CMD must print these keys (read as {{secret:QA_SEED_<KEY>}}), on top of login_username, bm_listed_post_id, bm_message_id and bm_message_body, which the Bookmarks suite also reads. rp_view_username, rp_view_post_id, rp_view_body: a member the QA user follows, with a post dated two days ahead (first on Home and Explore) that holds the word rp_word; rp_gone_body: a second post of the same member, a minute older, holding rp_word too, that a moderator hid. rp_own_post_id, rp_own_body: a post of the QA user dated two days ahead. rp_own_hidden_body: a post of the QA user that a moderator hid, made once per QA user so it is the only hidden post of theirs. rp_poster_username: an author of the posts the QA user has not reported, rp_send_post_id and rp_nonote_post_id, and one it has, rp_dup_post_id. rp_q1_*, rp_q2_*, rp_q3_*: three open reports by other members on posts of three authors (rp_q1_author, rp_q2_author, rp_q3_author); rp_q1_reporter and rp_q1_note belong to the first only, and rp_q3_keep_body is a second, unreported post of the third author. rp_forbid_report_id: a fourth open report that only a refused non-moderator ever acts on. Every text is unique on a page and none is a substring of another (the locators match text by substring). The open reports are dated just before the oldest open report in the database, so a scenario that runs alone has them on page 1 of the queue.",
+  "_untested": {
+    "AC-5.2": "A command-line refusal: flask set-moderator is run by an operator in a shell and, for an unknown username, prints 'No user named <name>.' and exits non-zero. A QA scenario drives only the browser and the app's HTTP routes, and no screen or route runs the command, so the message and the exit code are never visible to it.",
+    "AC-9": "The report API is token-only (@token_auth.login_required). QA gives a run no token: a scenario with a session may not send an Authorization header, and POST /api/tokens needs the user's password, which the QA user does not have. A session cookie gets 401 there, not the 201 or 400 the criterion asks for.",
+    "AC-10": "The moderator API is token-only (see AC-9), so a QA run cannot list, hide or dismiss a report through it, nor see its 403. The same moderator and non-moderator rules are covered through the web pages in the queue scenarios and the 403 scenario (AC-6, AC-8)."
+  },
+  "schema_version": "1.1.0",
+  "run_id": "mm-32-report-moderation",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "_note": "parallelism 1: the scenarios share one run and one QA database, and the QA user's reports and posts are shared state.",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "mm-32-report-moderation",
+    "email": "qa+mm-32-report-moderation@gomu.ai",
+    "tag": "QA RUN mm-32-report-moderation"
+  },
+  "scenarios": [
+    {
+      "name": "A member sees a Report link under another member's post on Home, Explore, a profile, search results and Saved",
+      "tags": [
+        "MM-36",
+        "AC-1",
+        "AC-1.1"
+      ],
+      "session": true,
+      "_note": "The QA user follows the author of the viewed post, which is dated two days ahead, so it is first on Home and Explore, and the author has no other visible post, so a profile and a search for its word list it alone. The Saved page lists a post another member wrote that QA_SEED_CMD has the QA user save. Each link is the test id report-<post id>. Explore and Saved are reached through the navigation links.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Home shows a Report link under the followed member's post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_RP_VIEW_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Explore in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Explore",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Explore page opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/explore"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Explore shows a Report link under the same post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_RP_VIEW_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the author's profile",
+          "url": "/user/{{secret:QA_SEED_RP_VIEW_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile shows a Report link under the post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_RP_VIEW_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "search for the word the post holds",
+          "url": "/search?q={{secret:QA_SEED_RP_WORD}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search results show a Report link under the post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_RP_VIEW_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Saved in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Saved",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Saved shows a Report link under the other member's saved post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_BM_LISTED_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Saved page to the session",
+          "method": "GET",
+          "api_path": "/saved",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member sees no Report link under their own post and the report page of their own post is refused",
+      "tags": [
+        "MM-36",
+        "AC-1",
+        "AC-1.2",
+        "AC-3"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD makes a post of the QA user dated two days ahead, so it is on Home beside the followed member's post. The followed member's post is the control: the page does render Report links, just not under the member's own post. The refusal is an api GET as the session user pinned to 403: the report page answers the author with a plain 403.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's own post is on Home",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_OWN_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no Report link under the member's own post",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_RP_OWN_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "a Report link is under the followed member's post on the same page",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_RP_VIEW_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Profile in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Profile",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's own profile opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_LOGIN_USERNAME}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the own post is on the profile",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_OWN_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no Report link under the own post on the profile",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_RP_OWN_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the report page of the member's own post is refused with 403",
+          "method": "GET",
+          "api_path": "/posts/{{secret:QA_SEED_RP_OWN_POST_ID}}/report",
+          "status": 403
+        }
+      ]
+    },
+    {
+      "name": "A member opens the report page from a post, picks a reason, adds a note and sees the thank-you message",
+      "tags": [
+        "MM-36",
+        "AC-2",
+        "AC-2.1",
+        "AC-2.3"
+      ],
+      "session": true,
+      "_note": "The post is one of the posts of an author the QA user does not follow; the Report link is reached from the author's profile and carries next, so the report sends the member back to that profile at the post. Choosing each of Spam, Other and Harassment in turn fails the step if the report page does not offer that reason. The form is a POST with a CSRF token a suite cannot hold; the stored result is read back in the next two scenarios, where reporting the same post again is refused.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the author's profile",
+          "url": "/user/{{secret:QA_SEED_RP_POSTER_USERNAME}}"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Report under the post",
+          "target": {
+            "by": "testid",
+            "name": "report-{{secret:QA_SEED_RP_SEND_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report page for that post opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/posts/{{secret:QA_SEED_RP_SEND_POST_ID}}/report"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "the report page offers Spam",
+          "target": {
+            "by": "label",
+            "name": "Reason",
+            "exact": true
+          },
+          "value": "Spam"
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "the report page offers Other",
+          "target": {
+            "by": "label",
+            "name": "Reason",
+            "exact": true
+          },
+          "value": "Other"
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "the report page offers Harassment, which is the reason sent",
+          "target": {
+            "by": "label",
+            "name": "Reason",
+            "exact": true
+          },
+          "value": "Harassment"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "write a note for the moderator",
+          "target": {
+            "by": "label",
+            "name": "Note (optional)",
+            "exact": true
+          },
+          "value": "QA RUN {{run_id}} the author keeps posting links"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "send the report",
+          "target": {
+            "by": "role",
+            "role": "button",
+            "name": "Report post",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is thanked: a moderator will review the post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Thanks, a moderator will review this post.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is back on the author's profile at the post",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_RP_POSTER_USERNAME}}#post{{secret:QA_SEED_RP_SEND_POST_ID}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the author's profile to the session",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_RP_POSTER_USERNAME}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member sends a report without a note and it is accepted",
+      "tags": [
+        "MM-36",
+        "AC-2",
+        "AC-2.2"
+      ],
+      "session": true,
+      "_note": "The note is optional: the report is sent with the note left empty. The over-300-characters refusal of AC-2.2 is not driven: the app's note box carries maxlength=300 (WTForms renders it from Length(max=300)), so the browser stops at 300 characters, and the QA runner's fill does the same. Reporting the post again is refused with the already-reported message, which reads back that the first report was stored.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the report page of another member's post",
+          "url": "/posts/{{secret:QA_SEED_RP_NONOTE_POST_ID}}/report"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report page has the optional note box",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "label",
+              "name": "Note (optional)",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "choose the reason Other",
+          "target": {
+            "by": "label",
+            "name": "Reason",
+            "exact": true
+          },
+          "value": "Other"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "send the report with the note left empty",
+          "target": {
+            "by": "role",
+            "role": "button",
+            "name": "Report post",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report without a note is accepted and the member is thanked",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Thanks, a moderator will review this post.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is sent back to the post",
+          "expected": {
+            "kind": "url_contains",
+            "url": "#post{{secret:QA_SEED_RP_NONOTE_POST_ID}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the report page of the same post again",
+          "url": "/posts/{{secret:QA_SEED_RP_NONOTE_POST_ID}}/report"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "send a second report",
+          "target": {
+            "by": "role",
+            "role": "button",
+            "name": "Report post",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the second report is refused, so the first one was stored",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "You have already reported this post.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server still serves the report page of a reported post",
+          "method": "GET",
+          "api_path": "/posts/{{secret:QA_SEED_RP_NONOTE_POST_ID}}/report",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member who already reported a post cannot report it again and is told so",
+      "tags": [
+        "MM-36",
+        "MM-34",
+        "AC-4"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD has the QA user already report the post, through the app's own User.report_post.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the author's profile",
+          "url": "/user/{{secret:QA_SEED_RP_POSTER_USERNAME}}"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Report under the post already reported",
+          "target": {
+            "by": "testid",
+            "name": "report-{{secret:QA_SEED_RP_DUP_POST_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report page for that post opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/posts/{{secret:QA_SEED_RP_DUP_POST_ID}}/report"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "choose a reason",
+          "target": {
+            "by": "label",
+            "name": "Reason",
+            "exact": true
+          },
+          "value": "Harassment"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "send the report",
+          "target": {
+            "by": "role",
+            "role": "button",
+            "name": "Report post",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is told they have already reported this post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "You have already reported this post.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no thank-you message: nothing new was reported",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "Thanks, a moderator will review this post.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member is sent back to the author's profile at the post",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_RP_POSTER_USERNAME}}#post{{secret:QA_SEED_RP_DUP_POST_ID}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the author's profile to the session",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_RP_POSTER_USERNAME}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member who is not a moderator has no Reports link and gets 403 on the Reports page and on both actions",
+      "tags": [
+        "MM-36",
+        "AC-6",
+        "AC-6.1",
+        "AC-8"
+      ],
+      "session": true,
+      "_note": "The QA user is not a moderator. Explore is the control that the navigation rendered. The three api calls run as the session user and are pinned to 403: the page, and Hide post and Dismiss on an open report that QA_SEED_CMD made and that no moderator stage touches. The moderator check runs before the form, so the POSTs need no CSRF token to be refused.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Home opened for the signed-in member",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/index"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the navigation is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "Explore",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the navigation has no Reports link",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "Reports",
+              "exact": false
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the Reports page is refused with 403",
+          "method": "GET",
+          "api_path": "/reports",
+          "status": 403
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "Hide post on an open report is refused with 403",
+          "method": "POST",
+          "api_path": "/reports/{{secret:QA_SEED_RP_FORBID_REPORT_ID}}/hide",
+          "status": 403
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "Dismiss on an open report is refused with 403",
+          "method": "POST",
+          "api_path": "/reports/{{secret:QA_SEED_RP_FORBID_REPORT_ID}}/dismiss",
+          "status": 403
+        }
+      ]
+    },
+    {
+      "name": "A moderator opens Reports from the navigation and sees an open report with the post, author, reporter and note and its Hide post and Dismiss buttons",
+      "tags": [
+        "MM-36",
+        "MM-34",
+        "AC-5",
+        "AC-5.1",
+        "AC-6",
+        "AC-6.1",
+        "AC-6.2"
+      ],
+      "session": "moderator",
+      "runs_alone": true,
+      "_note": "The moderator is the user QA mints for the role moderator: scripts/qa_mint.py runs flask set-moderator on them, so seeing the Reports link is the result of that command. QA_SEED_CMD has another member report a post with a note. The author, the reporter, the post and the note are unique to this call, so each text names one row: the queue prints 'Posted by <author>' and 'Reported by <reporter> <time>'. runs_alone: the queue is shared by every report in the database and holds 25 to a page; this scenario gets a fresh seed whose open reports are dated before every existing one, so the row is on page 1. The reason and the time are not asserted: a reason repeats on every row of its kind and the time is a relative moment, so neither names this row; and the oldest-first order is not asserted, since the suite language has no positional assertion.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home as the moderator",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the moderator sees the Reports link",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "link",
+              "name": "Reports",
+              "exact": false
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Reports in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Reports",
+            "exact": false
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the queue of open reports opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/reports"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the queue shows the text of the reported post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_Q1_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the queue shows the author",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Posted by {{secret:QA_SEED_RP_Q1_AUTHOR}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the queue shows the reporter",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Reported by {{secret:QA_SEED_RP_Q1_REPORTER}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the queue shows the reporter's note",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_Q1_NOTE}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report has a Hide post button",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-hide-{{secret:QA_SEED_RP_Q1_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report has a Dismiss button",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-dismiss-{{secret:QA_SEED_RP_Q1_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the Reports page to the moderator",
+          "method": "GET",
+          "api_path": "/reports",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A moderator dismisses a report and it leaves the queue while the post stays visible",
+      "tags": [
+        "MM-36",
+        "MM-34",
+        "AC-6",
+        "AC-6.3"
+      ],
+      "session": "moderator",
+      "runs_alone": true,
+      "_note": "QA_SEED_CMD has another member report a post. After Dismiss the report is gone from the queue and a fresh load of the author's profile still lists the post: the stored result.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Reports queue as the moderator",
+          "url": "/reports"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the open report has a Dismiss button",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-dismiss-{{secret:QA_SEED_RP_Q2_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Dismiss on the report",
+          "target": {
+            "by": "testid",
+            "name": "report-dismiss-{{secret:QA_SEED_RP_Q2_REPORT_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the moderator is back on the queue",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/reports"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the moderator is told the report was dismissed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "The report has been dismissed.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report has left the queue",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "report-dismiss-{{secret:QA_SEED_RP_Q2_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "its Hide post button is gone too",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "report-hide-{{secret:QA_SEED_RP_Q2_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the author's profile",
+          "url": "/user/{{secret:QA_SEED_RP_Q2_AUTHOR}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the dismissed post is still visible",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_Q2_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the author's profile to the moderator",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_RP_Q2_AUTHOR}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A moderator hides a post from a report and the report leaves the queue and the post disappears",
+      "tags": [
+        "MM-36",
+        "MM-34",
+        "AC-6",
+        "AC-6.4"
+      ],
+      "session": "moderator",
+      "runs_alone": true,
+      "_note": "QA_SEED_CMD has another member report a post; the same author has a second post that nobody reported, which is the control that their profile still loads. After Hide post the report is gone and a fresh load of the author's profile no longer lists the hidden post for the moderator, who is not its author.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Reports queue as the moderator",
+          "url": "/reports"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the open report has a Hide post button",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "report-hide-{{secret:QA_SEED_RP_Q3_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Hide post on the report",
+          "target": {
+            "by": "testid",
+            "name": "report-hide-{{secret:QA_SEED_RP_Q3_REPORT_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the moderator is back on the queue",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/reports"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the moderator is told the post was hidden",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "The post has been hidden.",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the report has left the queue",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "report-hide-{{secret:QA_SEED_RP_Q3_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "its Dismiss button is gone too",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "report-dismiss-{{secret:QA_SEED_RP_Q3_REPORT_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the author's profile",
+          "url": "/user/{{secret:QA_SEED_RP_Q3_AUTHOR}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author's other post is still listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_Q3_KEEP_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the hidden post is gone from the profile",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_Q3_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves the author's profile to the moderator",
+          "method": "GET",
+          "api_path": "/user/{{secret:QA_SEED_RP_Q3_AUTHOR}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member no longer sees a post a moderator hid on Home and Explore",
+      "tags": [
+        "MM-36",
+        "MM-34",
+        "AC-7",
+        "AC-7.1"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD files a report on one of two posts of a member the QA user follows and has it hidden through the app's own Report.hide. Both posts are dated two days ahead, so each page lists the visible post and would list the hidden one: the visible post is the control on every page.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Home lists the member's visible post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_VIEW_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Home does not list the hidden post",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_GONE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Explore in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Explore",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Explore page opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/explore"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Explore lists the visible post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_VIEW_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "Explore does not list the hidden post",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_GONE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves Explore to the session",
+          "method": "GET",
+          "api_path": "/explore",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "A member no longer sees a post a moderator hid on the author's profile or in search results",
+      "tags": [
+        "MM-36",
+        "MM-34",
+        "AC-7",
+        "AC-7.1"
+      ],
+      "session": true,
+      "_note": "The same two posts as the Home and Explore scenario: both hold one search word, and one of them was hidden. The search is run from the top bar box.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the author's profile",
+          "url": "/user/{{secret:QA_SEED_RP_VIEW_USERNAME}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile lists the visible post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_VIEW_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the profile does not list the hidden post",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_GONE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type the word both posts hold in the top bar box",
+          "target": {
+            "by": "placeholder",
+            "name": "Search"
+          },
+          "value": "{{secret:QA_SEED_RP_WORD}}"
+        },
+        {
+          "kind": "action",
+          "op": "press",
+          "intent": "submit the search with Enter",
+          "key": "Enter"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search for the word opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "q={{secret:QA_SEED_RP_WORD}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search results list the visible post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_VIEW_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the search results do not list the hidden post",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_GONE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same search for the session",
+          "method": "GET",
+          "api_path": "/search?q={{secret:QA_SEED_RP_WORD}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "The author of a hidden post still sees it, marked Hidden by a moderator",
+      "tags": [
+        "MM-36",
+        "MM-34",
+        "AC-7",
+        "AC-7.2"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD makes, once for the QA user, a post of theirs that a moderator hid, so the mark is on exactly one post and its text names one element. The author sees it on their own profile and in a search for its word.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Home",
+          "url": "/index"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Profile in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Profile",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the member's own profile opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/user/{{secret:QA_SEED_LOGIN_USERNAME}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author still sees the hidden post",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_OWN_HIDDEN_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the hidden post is marked Hidden by a moderator",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Hidden by a moderator",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "search for the hidden post's word",
+          "url": "/search?q={{secret:QA_SEED_RP_OWN_HIDDEN_BODY}}"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the author still finds the hidden post in search",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_RP_OWN_HIDDEN_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the result is marked Hidden by a moderator",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Hidden by a moderator",
+              "exact": true
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server answers the same search for the author",
+          "method": "GET",
+          "api_path": "/search?q={{secret:QA_SEED_RP_OWN_HIDDEN_BODY}}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "Saved, Events, Search and Messages still open as before and the Messages page shows no Report link",
+      "tags": [
+        "MM-36",
+        "AC-11"
+      ],
+      "session": true,
+      "_note": "QA_SEED_CMD sends the QA user a private message and has them save a post, so Messages has a row that comes from the shared post template and Saved a Saved button. A Report link on a message would be test id report-<message id>.",
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Saved",
+          "url": "/saved"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the saved post still has its Saved button",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "bookmark-{{secret:QA_SEED_BM_LISTED_POST_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Events in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Events",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Events page opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Search in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Search",
+            "exact": true
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Search page opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/search"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "click Messages in the navigation",
+          "target": {
+            "by": "role",
+            "role": "link",
+            "name": "Messages",
+            "exact": false
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the Messages page opened",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/messages"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the private message is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "{{secret:QA_SEED_BM_MESSAGE_BODY}}"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the message has no Report link",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "report-{{secret:QA_SEED_BM_MESSAGE_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the server serves Messages to the session",
+          "method": "GET",
+          "api_path": "/messages",
+          "status": 200
+        }
+      ]
+    }
+  ]
+}

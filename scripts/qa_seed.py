@@ -46,6 +46,20 @@ and a fourth user, the avatar member, has one too, with a post of their own
 (the start of the stage that looks at a member's picture). Both are written
 through the app's own User.set_avatar, only when the app has it, so the seed
 also runs on an app without that feature.
+
+The Report a post suite starts from reports the other members made, all filed
+through the app's own User.report_post and resolved through Report.hide, only
+when the app has them. Each call makes: a followed author with a visible post
+and a hidden one that share a search word (the Home, Explore, profile and
+search checks), a post of the QA user dated ahead of the others (its own post
+has no Report link), an author with three posts the QA user reports or has
+already reported, and three open reports for the moderator stages (one to read
+in the queue, one to dismiss, one to hide) plus a fourth that only a refused
+non-moderator ever touches. The open reports are dated just before the oldest
+open report there already is, so they are on page 1 of the queue whenever the
+scenario runs alone. Once per QA user it also makes a post of the QA user that
+a moderator hid, so the author's own "Hidden by a moderator" mark is on one
+post only.
 """
 import contextlib
 import json
@@ -106,6 +120,10 @@ def main(args):
         from app.models import Bookmark
     except ImportError:
         Bookmark = None
+    try:
+        from app.models import Report
+    except ImportError:
+        Report = None
 
     run = slug(run_id, 30)
     nonce = secrets.token_hex(3)
@@ -177,6 +195,117 @@ def main(args):
                 timestamp=datetime(2001, 1, 1)
                 + timedelta(minutes=SAVED_PAGES_COUNT + 1 - number)))
         db.session.commit()
+
+    def ensure_hidden_own_post(login_user):
+        """Make, once per QA user, a post of theirs a moderator hid.
+
+        Every hidden post the author sees carries the mark, so a profile with
+        two of them would show it twice and no locator could name one. The
+        marker user is unique per QA user: a concurrent call loses the race on
+        the username and leaves the work to the winner. The body is the same
+        on every call, so the loser prints it too.
+        """
+        body = f'rphiddenown{login_user.id}'
+        name = f'qa-rphide-{login_user.id}'
+        if db.session.scalar(sa.select(User.id).where(User.username == name)):
+            return body
+        marker = User(username=name,
+                      email=f'qa+rphide-{login_user.id}@{domain}',
+                      password_hash=UNUSABLE_HASH, about_me=f'{tag} hider')
+        db.session.add(marker)
+        try:
+            db.session.flush()
+        except IntegrityError:
+            db.session.rollback()
+            return body
+        post = Post(body=body, author=login_user,
+                    timestamp=datetime(2024, 5, 1))
+        db.session.add(post)
+        db.session.flush()
+        marker.report_post(post, 'spam', None).hide()
+        return body
+
+    def seed_reports(login_user, now):
+        """File the reports the Report a post suite starts from and return the
+        ids and texts it reads. Every report goes through the app's own
+        code."""
+        ahead = now + timedelta(days=2)
+        view_author = new_user('rpview')
+        poster = new_user('rppost')
+        queue_author = new_user('rpq1a')
+        queue_reporter = new_user('rpq1r')
+        dismiss_author = new_user('rpq2a')
+        hide_author = new_user('rpq3a')
+        flagger = new_user('rpflag')
+        word = f'rpw{nonce}'
+        view_post = new_dated_post(
+            view_author, f'{tag} {nonce} rpvisible {word}', ahead)
+        gone_post = new_dated_post(
+            view_author, f'{tag} {nonce} rpgone {word}',
+            ahead - timedelta(minutes=1))
+        own_post = new_dated_post(
+            login_user, f'{tag} {nonce} rpown', ahead - timedelta(minutes=2))
+        send_post = new_post(poster, 'rpsend')
+        nonote_post = new_post(poster, 'rpnonote')
+        dup_post = new_post(poster, 'rpdup')
+        queue_post = new_post(queue_author, 'rpqueue')
+        dismiss_post = new_post(dismiss_author, 'rpdismiss')
+        hide_post = new_post(hide_author, 'rphide')
+        keep_post = new_post(hide_author, 'rpkeep')
+        forbid_post = new_post(poster, 'rpforbid')
+        queue_note = f'{tag} {nonce} rpnote'
+        db.session.flush()
+
+        # Open reports go to the front of the queue: oldest first, so each is
+        # dated a second before the oldest open report there already is.
+        oldest = db.session.scalar(sa.select(sa.func.min(Report.timestamp))
+                                   .where(Report.status == 'open'))
+        cursor = min(oldest or now, now)
+
+        def file_report(reporter, post, reason, note=None):
+            nonlocal cursor
+            report = reporter.report_post(post, reason, note)
+            cursor -= timedelta(seconds=1)
+            report.timestamp = cursor
+            return report
+
+        queue_report = file_report(queue_reporter, queue_post, 'spam',
+                                   queue_note)
+        dismiss_report = file_report(flagger, dismiss_post, 'harassment')
+        hide_report = file_report(flagger, hide_post, 'other')
+        forbid_report = file_report(flagger, forbid_post, 'spam')
+        file_report(login_user, dup_post, 'spam')
+        flagger.report_post(gone_post, 'spam', None).hide()
+        login_user.follow(view_author)
+        db.session.commit()
+        hidden_own_body = ensure_hidden_own_post(login_user)
+        return {
+            'rp_view_username': view_author.username,
+            'rp_view_post_id': view_post.id,
+            'rp_view_body': view_post.body,
+            'rp_word': word,
+            'rp_gone_body': gone_post.body,
+            'rp_own_post_id': own_post.id,
+            'rp_own_body': own_post.body,
+            'rp_own_hidden_body': hidden_own_body,
+            'rp_poster_username': poster.username,
+            'rp_send_post_id': send_post.id,
+            'rp_nonote_post_id': nonote_post.id,
+            'rp_dup_post_id': dup_post.id,
+            'rp_q1_report_id': queue_report.id,
+            'rp_q1_body': queue_post.body,
+            'rp_q1_author': queue_author.username,
+            'rp_q1_reporter': queue_reporter.username,
+            'rp_q1_note': queue_note,
+            'rp_q2_report_id': dismiss_report.id,
+            'rp_q2_body': dismiss_post.body,
+            'rp_q2_author': dismiss_author.username,
+            'rp_q3_report_id': hide_report.id,
+            'rp_q3_body': hide_post.body,
+            'rp_q3_author': hide_author.username,
+            'rp_q3_keep_body': keep_post.body,
+            'rp_forbid_report_id': forbid_report.id,
+        }
 
     answers = []
 
@@ -339,6 +468,7 @@ def main(args):
                 'bm_unsave_username': unsave_author.username,
                 'bm_unsave_post_id': unsave_post.id,
                 'bm_unsave_body': unsave_post.body,
+                'bm_listed_post_id': listed_post.id,
                 'bm_listed_body': listed_post.body,
                 'bm_plain_body': plain_post.body,
                 'bm_remove_username': remove_author.username,
@@ -356,6 +486,10 @@ def main(args):
         db.session.flush()
         login_user.follow(attendee)
         db.session.commit()
+
+        reports = {}
+        if Report is not None and hasattr(User, 'report_post'):
+            reports = seed_reports(login_user, now)
 
         out = {
             'organizer_id': organizer.id,
@@ -406,6 +540,7 @@ def main(args):
             'page_oldest_body': paged_bodies[0],
         }
         out.update(bookmarks)
+        out.update(reports)
         sys.stdout.write(json.dumps(out) + '\n')
 
 

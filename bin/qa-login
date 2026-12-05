@@ -27,7 +27,8 @@ SESSION_NAME=session
 # Flask's signed session cookie, minted by scripts/qa_mint.py with the app's own models and Flask-Login.
 # The app image carries no scripts/ directory, so a running app container gets the script on stdin: it holds the
 # app's dependencies and the env the app signs its cookies with. When the app runs on the host, it runs there.
-# The app has no roles, so QA_LOGIN_ROLE is passed along and ignored.
+# QA_LOGIN_ROLE is passed along: scripts/qa_mint.py makes the role "moderator" a moderator with flask set-moderator
+# and ignores every other role.
 mint_session() {
   cd "$(dirname "$0")/.."
   if [ -n "$(docker compose ps --status running -q app 2>/dev/null || true)" ]; then

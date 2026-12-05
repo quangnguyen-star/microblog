@@ -8,8 +8,10 @@ Only the cookie value goes to stdout; everything else goes to stderr.
 
 The user is found or created through the app's own models and signed in
 through Flask-Login, so the cookie is what the login form would have set. Its
-password hash is one no password can match. The app has no roles, so the role
-argument is accepted and ignored.
+password hash is one no password can match. The role argument matters for one
+role only: "moderator" makes the user a moderator by running the operator's own
+command, flask set-moderator <username>, so a moderator session is what that
+command produces. Any other role is accepted and ignored.
 
 The user's about_me is set to its email: GET /edit_profile renders that text
 for the signed-in user only, which is what fleet.conf's QA_SESSION_CHECK reads.
@@ -27,8 +29,17 @@ def username_for(email):
     return re.sub(r'[^A-Za-z0-9_-]+', '-', local_part)[:64]
 
 
+def make_moderator(app, user):
+    runner = app.test_cli_runner()
+    result = runner.invoke(args=['set-moderator', user.username])
+    if result.exit_code != 0:
+        sys.exit('qa_mint: flask set-moderator failed: '
+                 + result.output.strip())
+
+
 def main(args):
     email = args[0] if args else ''
+    role = args[1] if len(args) > 1 else ''
     if not re.fullmatch(r'qa\+[^@\s]+@[^@\s]+', email, re.IGNORECASE):
         sys.exit('qa_mint: the email must be a qa+* address')
 
@@ -54,6 +65,8 @@ def main(args):
             db.session.add(user)
         user.about_me = email
         db.session.commit()
+        if role == 'moderator':
+            make_moderator(app, user)
 
         with app.test_request_context():
             login_user(user)
